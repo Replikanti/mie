@@ -629,10 +629,12 @@ FOMC session had none, with depth lateness at most 771 ms, although it
 carried 2.6 times the PPI session's trades (1 975 759 against 751 886).
 In the October sessions every stream reached the host late at the same
 time: depth receive lag (host receive time minus `event_time`) had a p99
-of 31 467 ms over the US sessions, while depth lateness against the merge
+of 31 467 ms over the five US sessions (37 821 ms in the two
+release sessions), while depth lateness against the merge
 watermark had a p99 of 812 ms. Depth, pushed at a fixed 10 per second,
 arrived up to 202 in one receive second, which is about 20 s of backlog
-at once. The pipeline channels never blocked. A hold-back orders events
+at once. The pipeline channels never blocked (`blocked_ms` 0 in
+every `stats` journal line of the five runs). A hold-back orders events
 that reach the host close together. It cannot absorb a stall in which
 every connection stops for tens of seconds, which is why even 10 000 ms
 leaves 149 desyncs. Where the stall comes from (host, local network or
