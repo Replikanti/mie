@@ -1320,7 +1320,7 @@
    "order": 48,
    "state": "accepting",
    "owner": "dedeb67f",
-   "pr": null,
+   "pr": 237,
    "note": "M2 harness self-check PASS on #10; captures s1-s4 scheduled 10-12..10-15, s5 FOMC to launch before 2026-10-28 12:55 UTC; then M3/M4 results, M5 ADR PR",
    "updated_at": "2026-10-11T20:14:37+00:00",
    "priority": "P2",
@@ -2639,17 +2639,33 @@
    "session": null,
    "dispatched": null,
    "parked": null
+  },
+  {
+   "issue": 236,
+   "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
+   "epic": null,
+   "order": 103,
+   "state": "ready",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
+   "parked": null,
+   "pr": null,
+   "note": "added by sync — run reorder",
+   "updated_at": "2026-12-11T15:11:58+00:00",
+   "priority": "P2",
+   "size": "medium",
+   "deps": [],
+   "xdeps": [],
+   "areas": [
+    "data-plane"
+   ],
+   "manual": false
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T00:02:12+00:00",
-   "issue": 224,
-   "from": null,
-   "to": "ready",
-   "by": "sync",
-   "note": "added"
-  },
   {
    "at": "2026-11-15T00:02:12+00:00",
    "issue": 224,
@@ -3041,6 +3057,14 @@
    "to": "done",
    "by": "8f02c636",
    "note": null
+  },
+  {
+   "at": "2026-12-11T15:11:58+00:00",
+   "issue": 236,
+   "from": null,
+   "to": "ready",
+   "by": "sync",
+   "note": "added"
   }
  ],
  "open": [
@@ -3066,9 +3090,10 @@
   99,
   106,
   161,
-  171
+  171,
+  236
  ],
- "updated_at": "2026-11-24T00:16:58+00:00",
+ "updated_at": "2026-12-11T15:11:58+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3079,7 +3104,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1795479418,
+  "at": 1797001918,
   "private": false
  },
  "profiles": {
