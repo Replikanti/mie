@@ -1318,11 +1318,11 @@
    "title": "ADR-032 hold-back for the merged feed: measure the US session before settling 2000 ms",
    "epic": null,
    "order": 48,
-   "state": "accepting",
+   "state": "pr-review",
    "owner": "dedeb67f",
    "pr": 237,
-   "note": "M2 harness self-check PASS on #10; captures s1-s4 scheduled 10-12..10-15, s5 FOMC to launch before 2026-10-28 12:55 UTC; then M3/M4 results, M5 ADR PR",
-   "updated_at": "2026-10-11T20:14:37+00:00",
+   "note": "M4 posted (R3 STOP), owner kept 2000 ms 12-11; ADR-032 addendum PR #237; stall -> #236",
+   "updated_at": "2026-12-11T15:12:10+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -1333,7 +1333,7 @@
     "data-plane"
    ],
    "manual": false,
-   "session": null,
+   "session": false,
    "dispatched": null,
    "parked": null
   },
@@ -2667,14 +2667,6 @@
  ],
  "log": [
   {
-   "at": "2026-11-15T00:02:12+00:00",
-   "issue": 224,
-   "from": "ready",
-   "to": "blocked",
-   "by": "sync",
-   "note": null
-  },
-  {
    "at": "2026-11-15T02:16:47+00:00",
    "issue": 225,
    "from": null,
@@ -3065,6 +3057,14 @@
    "to": "ready",
    "by": "sync",
    "note": "added"
+  },
+  {
+   "at": "2026-12-11T15:12:10+00:00",
+   "issue": 99,
+   "from": "accepting",
+   "to": "pr-review",
+   "by": "0ba736ab",
+   "note": "M4 posted (R3 STOP), owner kept 2000 ms 12-11; ADR-032 addendum PR #237; stall -> #236"
   }
  ],
  "open": [
@@ -3093,7 +3093,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-11T15:11:58+00:00",
+ "updated_at": "2026-12-11T15:12:10+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
