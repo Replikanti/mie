@@ -924,8 +924,11 @@ fn fold_fixture(config: &ArchiveConfig) -> (i64, i64) {
 
 /// `mie replay` before ADR-050 on [`fold_fixture`], aggTrades only: the
 /// dataset version and event-stream hash `--trade-correction none` must
-/// reproduce.
-const PRE_FOLD_DATASET: &str = "7df5e33928d036b47e31c3bf76d9c17adb193c20e349e6ebdd8df00dc39e2920";
+/// reproduce. The dataset version hashes the files the fixture writes, so it
+/// follows the `parquet` writer (ADR-030 Consequences): re-pinned for
+/// parquet 60.2.0 (was `7df5e339…` under 60.0.0); the event-stream hash did
+/// not change.
+const PRE_FOLD_DATASET: &str = "8e780b1f810569db5cabf86ece5901428082054791245f356496604bcb7bb359";
 const PRE_FOLD_EVENT_STREAM: &str = "7:2bdd81c9f56a0580";
 
 #[test]
@@ -1517,10 +1520,13 @@ fn legacy_journal_replay_report_is_pinned() {
 }
 
 /// The report `main` (84b96a9) printed for the journal of
-/// [`legacy_journal`].
+/// [`legacy_journal`]. Its `dataset` line hashes the files the test writes,
+/// so it follows the `parquet` writer (ADR-030 Consequences): re-pinned for
+/// parquet 60.2.0 (was `375c69b5…` under 60.0.0); every other line is
+/// unchanged.
 const LEGACY_REPORT: &str = concat!(
     "replay [1791244800000, 1791331200000) ms source live binance-um/BTCUSDT\n",
-    "dataset 375c69b5e1016d4e0bda2b39be05e1613eec0af56db90285036e47e06721689c\n",
+    "dataset 8990bb2e79a3161d7c7070f089c80103956d404461db283cf29a0d0649f88e84\n",
     "run 20261006T010000Z: clean, records 3, replayed 3, ignored 0\n",
     "run 20261006T020000Z: clean, records 2, replayed 2, ignored 0\n",
     "delivered Trades: events 5, gaps Disconnected 1, SequenceBreak 1\n",
