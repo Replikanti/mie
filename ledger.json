@@ -1318,22 +1318,22 @@
    "title": "ADR-032 hold-back for the merged feed: measure the US session before settling 2000 ms",
    "epic": null,
    "order": 48,
-   "state": "pr-review",
-   "owner": "dedeb67f",
+   "state": "done",
+   "owner": null,
    "pr": 237,
-   "note": "M4 posted (R3 STOP), owner kept 2000 ms 12-11; ADR-032 addendum PR #237; stall -> #236",
-   "updated_at": "2026-12-11T15:12:10+00:00",
+   "note": "KEEP 2000 ms (owner 12-11), ADR-032 addendum PR #237; stall -> #236; audit fix #238",
+   "updated_at": "2026-12-12T00:44:01+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
    "xdeps": [],
-   "user": "ylohnitram",
-   "machine": "df82df",
+   "user": null,
+   "machine": null,
    "areas": [
     "data-plane"
    ],
    "manual": false,
-   "session": false,
+   "session": null,
    "dispatched": null,
    "parked": null
   },
@@ -2667,14 +2667,6 @@
  ],
  "log": [
   {
-   "at": "2026-11-15T02:16:47+00:00",
-   "issue": 225,
-   "from": null,
-   "to": "ready",
-   "by": "sync",
-   "note": "added"
-  },
-  {
    "at": "2026-11-15T02:16:54+00:00",
    "issue": 217,
    "from": "plan-review",
@@ -3065,6 +3057,14 @@
    "to": "pr-review",
    "by": "0ba736ab",
    "note": "M4 posted (R3 STOP), owner kept 2000 ms 12-11; ADR-032 addendum PR #237; stall -> #236"
+  },
+  {
+   "at": "2026-12-12T00:44:01+00:00",
+   "issue": 99,
+   "from": "pr-review",
+   "to": "done",
+   "by": "0ba736ab",
+   "note": "KEEP 2000 ms (owner 12-11), ADR-032 addendum PR #237; stall -> #236; audit fix #238"
   }
  ],
  "open": [
@@ -3087,13 +3087,12 @@
   70,
   80,
   95,
-  99,
   106,
   161,
   171,
   236
  ],
- "updated_at": "2026-12-11T15:12:10+00:00",
+ "updated_at": "2026-12-12T00:44:04+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3104,7 +3103,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1797001918,
+  "at": 1797036244,
   "private": false
  },
  "profiles": {
