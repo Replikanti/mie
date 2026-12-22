@@ -58,9 +58,14 @@ USAGE:
         more, or when a run was up for the whole minute without a depth
         record; stalled minutes with at most two others between them form
         one EPISODE row (kind short for a single one). One SESSION row sums
-        the window up. Reads only, and prints no path. Exits 0; 1, with a
-        FAIL: <reason> line, when no capture run was up in the window, a
-        run has no record in it or a record's run is not in the journal.
+        the window up. Only sealed files are read: in a run without a
+        run_end (killed, or still running) a minute after its last seal
+        pass prints n unknown when it has no record, and is never stalled.
+        The streams are those each run journaled, not the configuration's.
+        Reads only, and prints no path. Exits 0; 1, with a FAIL: <reason>
+        line, when no capture run was up in the window, a run captured no
+        depth or has no record in the window, or a record's run is not in
+        the journal.
 
     mie archive-import --config <path> --from <YYYY-MM-DD> --to <YYYY-MM-DD>
                        [--streams <a,b,...>] [--dry-run]

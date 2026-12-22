@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{D0, HOUR, RawLine, TempDir, config, config_with, write_received};
+use common::{D0, HOUR, RawLine, TempDir, config, write_received};
 use mie_adapter_binance::BinanceStream;
 use mie_adapter_binance::normalize::record_time;
 use mie_cli::config::IngestConfig;
@@ -53,23 +53,25 @@ fn raw(run: &str, stream: &'static str, receive_ms: i64, payload: String) -> (i6
     (receive_ms, line)
 }
 
-fn start(run: &str, at_ms: i64) -> Value {
+/// The `run_start` of a run that captured `streams`. Every configuration
+/// here ([`config`]) captures `aggTrade` alone: the report goes by the
+/// journal, not by today's configuration.
+fn start(run: &str, at_ms: i64, streams: &[&str]) -> Value {
     json!({"type": "run_start", "run_id": run, "at_ms": at_ms, "symbol": "BTCUSDT",
-        "source": "binance-um", "hold_back_ms": 2000, "seeds": {}})
+        "source": "binance-um", "streams": streams, "hold_back_ms": 2000, "seeds": {}})
+}
+
+fn stats(run: &str, at_ms: i64) -> Value {
+    json!({"type": "stats", "run_id": run, "at_ms": at_ms})
+}
+
+/// A seal pass over every stream, journaled at `at_ms`.
+fn sealed(run: &str, at_ms: i64) -> Value {
+    json!({"type": "sealed", "run_id": run, "at_ms": at_ms, "files": []})
 }
 
 fn end(run: &str, at_ms: i64) -> Value {
     json!({"type": "run_end", "run_id": run, "at_ms": at_ms, "exit_code": 0})
-}
-
-/// A configuration capturing `streams`; depth brings its snapshots, which
-/// the configuration requires and the report does not read.
-fn capturing(dir: &TempDir, streams: &[&str]) -> IngestConfig {
-    let mut streams = streams.to_vec();
-    if streams.contains(&"depth") {
-        streams.push("depthSnapshot");
-    }
-    config_with(dir.path(), &streams)
 }
 
 /// Numbers the records in receive order, as a capture does.
@@ -130,7 +132,7 @@ fn pick<'a>(row: &'a BTreeMap<String, String>, names: &[&str]) -> Vec<&'a str> {
 #[test]
 fn a_clean_window_prints_every_minute_and_stream() {
     let dir = TempDir::new("lag-clean");
-    let config = capturing(&dir, &ALL_WS);
+    let config = config(dir.path());
     let mut records = Vec::new();
     for minute in 0..3 {
         for stream in ALL_WS {
@@ -139,7 +141,11 @@ fn a_clean_window_prints_every_minute_and_stream() {
         }
     }
     let bytes: usize = records[0].1.payload.len() + records[1].1.payload.len();
-    write(&config, records, &[start(RUN, T0), end(RUN, T0 + 3 * MIN)]);
+    write(
+        &config,
+        records,
+        &[start(RUN, T0, &ALL_WS), end(RUN, T0 + 3 * MIN)],
+    );
     let (pass, text) = capture_lag(&config, T0, T0 + 3 * MIN);
     assert!(pass, "{text}");
     assert_eq!(rows(&text, "LAG").len(), 15, "{text}");
@@ -178,8 +184,8 @@ fn no_run_in_window_is_an_error() {
     let config = config(dir.path());
     write(
         &config,
-        vec![message(RUN, "aggTrade", T0 + 500, 100)],
-        &[start(RUN, T0), end(RUN, T0 + 5 * MIN)],
+        vec![message(RUN, "depth", T0 + 500, 100)],
+        &[start(RUN, T0, &["depth"]), end(RUN, T0 + 5 * MIN)],
     );
     let (from, to) = (T0 + HOUR, T0 + 2 * HOUR);
     let (pass, text) = capture_lag(&config, from, to);
@@ -240,10 +246,10 @@ fn records_of_a_run_the_journal_does_not_hold_fail() {
     write(
         &config,
         vec![
-            message(RUN, "aggTrade", T0 + 500, 100),
-            message(lost, "aggTrade", T0 + 30 * MIN, 100),
+            message(RUN, "depth", T0 + 500, 100),
+            message(lost, "depth", T0 + 30 * MIN, 100),
         ],
-        &[start(RUN, T0), end(RUN, T0 + MIN)],
+        &[start(RUN, T0, &["depth"]), end(RUN, T0 + MIN)],
     );
     let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
     assert!(!pass);
@@ -258,14 +264,18 @@ fn records_of_a_run_the_journal_does_not_hold_fail() {
 #[test]
 fn minute_and_window_bounds() {
     let dir = TempDir::new("lag-bounds");
-    let config = capturing(&dir, &["depth"]);
+    let config = config(dir.path());
     let (from, to) = (T0 + MIN, T0 + 3 * MIN);
     let records = [from - 1, from, from + MIN - 1, from + MIN, to - 1, to]
         .into_iter()
         .enumerate()
         .map(|(i, at)| message(RUN, "depth", at, 100 + i as i64))
         .collect();
-    write(&config, records, &[start(RUN, T0), end(RUN, T0 + HOUR)]);
+    write(
+        &config,
+        records,
+        &[start(RUN, T0, &["depth"]), end(RUN, T0 + HOUR)],
+    );
     let (pass, text) = capture_lag(&config, from, to);
     assert!(pass, "{text}");
     // `from` is in, `to` and the millisecond before `from` are out, and a
@@ -288,14 +298,21 @@ fn silent_tail_is_stalled() {
     // 2026-10-20: the uplink dropped, no stream delivered again, and the run
     // went on to its `run_end`.
     let dir = TempDir::new("lag-tail");
-    let config = capturing(&dir, &["markPrice", "depth"]);
+    let config = config(dir.path());
     let mut records = Vec::new();
     for minute in 0..2 {
         for stream in ["markPrice", "depth"] {
             records.push(message(RUN, stream, T0 + minute * MIN + 500, 100));
         }
     }
-    write(&config, records, &[start(RUN, T0), end(RUN, T0 + 5 * MIN)]);
+    write(
+        &config,
+        records,
+        &[
+            start(RUN, T0, &["markPrice", "depth"]),
+            end(RUN, T0 + 5 * MIN),
+        ],
+    );
     let (pass, text) = capture_lag(&config, T0, T0 + 5 * MIN);
     assert!(pass, "{text}");
     let row = lag_row(&text, "depth", T0 + 4 * MIN);
@@ -333,11 +350,18 @@ fn silent_tail_is_stalled() {
 #[test]
 fn event_driven_silence_is_not_a_stall() {
     let dir = TempDir::new("lag-event-driven");
-    let config = capturing(&dir, &["aggTrade", "forceOrder", "depth"]);
+    let config = config(dir.path());
     let records = (0..3)
         .map(|minute| message(RUN, "depth", T0 + minute * MIN + 500, 100))
         .collect();
-    write(&config, records, &[start(RUN, T0), end(RUN, T0 + 3 * MIN)]);
+    write(
+        &config,
+        records,
+        &[
+            start(RUN, T0, &["aggTrade", "forceOrder", "depth"]),
+            end(RUN, T0 + 3 * MIN),
+        ],
+    );
     let (pass, text) = capture_lag(&config, T0, T0 + 3 * MIN);
     assert!(pass, "{text}");
     for stream in ["aggTrade", "forceOrder"] {
@@ -352,7 +376,7 @@ fn lag_across_midnight() {
     // Pushed at 23:59 of the day before, received after midnight: filed in
     // the older date partition, counted in the minute of its receipt.
     let dir = TempDir::new("lag-midnight");
-    let config = capturing(&dir, &["depth"]);
+    let config = config(dir.path());
     let run = "20261005T235000Z";
     let records = vec![
         message(run, "depth", D0 + 30_000, 61_000),
@@ -363,7 +387,10 @@ fn lag_across_midnight() {
     write(
         &config,
         records,
-        &[start(run, D0 - 10 * MIN), end(run, D0 + 10 * MIN)],
+        &[
+            start(run, D0 - 10 * MIN, &["depth"]),
+            end(run, D0 + 10 * MIN),
+        ],
     );
     let (pass, text) = capture_lag(&config, D0, D0 + 2 * MIN);
     assert!(pass, "{text}");
@@ -380,16 +407,26 @@ fn kline_lag_uses_push_time() {
     // Received 58 s before its bar closes, at the window's last minute: the
     // record's event time lies after the window.
     let dir = TempDir::new("lag-kline");
-    let config = capturing(&dir, &["kline_1m"]);
+    let config = config(dir.path());
     let to = T0 + MIN + 2_000;
     let records = vec![message(RUN, "kline_1m", to - 1, 150)];
     assert!(records[0].1.event_time_ms > to);
-    write(&config, records, &[start(RUN, T0), end(RUN, T0 + HOUR)]);
+    write(
+        &config,
+        records,
+        &[start(RUN, T0, &["kline_1m"]), end(RUN, T0 + HOUR)],
+    );
     let (pass, text) = capture_lag(&config, T0, to);
-    assert!(pass, "{text}");
     let row = lag_row(&text, "kline_1m", T0 + MIN);
     assert_eq!(pick(&row, &["n", "p50_ms", "max_ms"]), ["1", "150", "150"]);
-    // Without a depth stream nothing is judged stalled.
+    // Without a depth stream nothing is judged, and the report says so.
+    assert!(!pass, "{text}");
+    assert!(
+        text.ends_with(&format!(
+            "FAIL: run {RUN} captured no depth stream, so its minutes are not judged\n"
+        )),
+        "{text}"
+    );
     assert_eq!(
         pick(
             &session(&text),
@@ -402,7 +439,7 @@ fn kline_lag_uses_push_time() {
 #[test]
 fn payload_without_push_time() {
     let dir = TempDir::new("lag-no-push");
-    let config = capturing(&dir, &["depth"]);
+    let config = config(dir.path());
     let records = vec![
         message(RUN, "depth", T0 + 500, 100),
         raw(RUN, "depth", T0 + 600, format!(r#"{{"T":{}}}"#, T0 + 400)),
@@ -410,7 +447,11 @@ fn payload_without_push_time() {
         // Nothing but such messages: received, so not silent.
         raw(RUN, "depth", T0 + MIN + 700, "not json".to_owned()),
     ];
-    write(&config, records, &[start(RUN, T0), end(RUN, T0 + 2 * MIN)]);
+    write(
+        &config,
+        records,
+        &[start(RUN, T0, &["depth"]), end(RUN, T0 + 2 * MIN)],
+    );
     let (pass, text) = capture_lag(&config, T0, T0 + 2 * MIN);
     assert!(pass, "{text}");
     let columns = ["n", "p99_ms", "max_ms", "no_push_time"];
@@ -429,7 +470,7 @@ fn payload_without_push_time() {
 fn restart_gap_is_not_silence() {
     // Run A ends at minute 2, run B starts at minute 5 and ends at 7.
     let dir = TempDir::new("lag-restart");
-    let config = capturing(&dir, &["depth"]);
+    let config = config(dir.path());
     let second = "20261006T010500Z";
     let records = [(RUN, 0), (RUN, 1), (second, 5), (second, 6)]
         .into_iter()
@@ -439,9 +480,9 @@ fn restart_gap_is_not_silence() {
         &config,
         records,
         &[
-            start(RUN, T0),
+            start(RUN, T0, &["depth"]),
             end(RUN, T0 + 2 * MIN - 1),
-            start(second, T0 + 5 * MIN),
+            start(second, T0 + 5 * MIN, &["depth"]),
             end(second, T0 + 7 * MIN - 1),
         ],
     );
@@ -459,45 +500,238 @@ fn restart_gap_is_not_silence() {
 
 #[test]
 fn crashed_run_span() {
-    // No `run_end`: the run was up until its last journal line, so minute 2
-    // is silent and minute 3 belongs to no run.
+    // No `run_end`: the run was up until its last journal line, but the
+    // store holds its records only up to the last seal pass. Minutes 2 and
+    // 3 are silent, 4 and 5 are unknown, and 6 belongs to no run.
     let dir = TempDir::new("lag-crash");
-    let config = capturing(&dir, &["depth"]);
+    let config = config(dir.path());
     let records = (0..2)
         .map(|minute| message(RUN, "depth", T0 + minute * MIN + 500, 100))
         .collect();
-    let stats = json!({"type": "stats", "run_id": RUN, "at_ms": T0 + 3 * MIN - 1});
-    write(&config, records, &[start(RUN, T0), stats]);
+    let journal = [
+        start(RUN, T0, &["depth"]),
+        sealed(RUN, T0 + 4 * MIN - 1),
+        stats(RUN, T0 + 6 * MIN - 1),
+    ];
+    write(&config, records, &journal);
     let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
     assert!(pass, "{text}");
-    assert_eq!(rows(&text, "LAG").len(), 3, "{text}");
+    let counts: Vec<_> = rows(&text, "LAG").iter().map(|r| r["n"].clone()).collect();
+    assert_eq!(counts, ["1", "1", "0", "0", "unknown", "unknown"], "{text}");
     let episodes = rows(&text, "EPISODE");
     assert_eq!(episodes.len(), 1, "{text}");
     let minute_2 = (T0 + 2 * MIN).to_string();
     assert_eq!(
-        pick(&episodes[0], &["first_minute_ms", "kind", "silent"]),
-        [minute_2.as_str(), "short", "1"]
+        pick(&episodes[0], &["first_minute_ms", "minutes", "silent"]),
+        [minute_2.as_str(), "2", "2"]
     );
     assert_eq!(
         pick(
             &session(&text),
-            &["minutes", "stalled", "episodes", "short"]
+            &["minutes", "stalled", "silent", "unknown"]
         ),
-        ["3", "1", "0", "1"]
+        ["6", "2", "2", "2"]
     );
 
-    // Sealed records can outlive the journal's unflushed tail: a minute with
-    // records is in the series although the span ended before it.
-    let journal = [start(RUN, T0)];
+    // Sealed records can outlive the journal's unflushed tail: what the
+    // store holds is judged, also after the last journaled seal pass.
     let dir = TempDir::new("lag-crash-tail");
-    let config = capturing(&dir, &["depth"]);
+    let config = common::config(dir.path());
     write(
         &config,
         vec![message(RUN, "depth", T0 + 2 * MIN + 500, 1_500)],
-        &journal,
+        &[start(RUN, T0, &["depth"])],
     );
     let (pass, text) = capture_lag(&config, T0 + MIN, T0 + HOUR);
     assert!(pass, "{text}");
     assert_eq!(rows(&text, "LAG").len(), 1, "{text}");
-    assert_eq!(session(&text)["stalled"], "1");
+    assert_eq!(pick(&session(&text), &["stalled", "unknown"]), ["1", "0"]);
+}
+
+/// Every WebSocket stream once a minute over `minutes`.
+fn every_stream(minutes: std::ops::Range<i64>) -> Vec<(i64, RawLine)> {
+    minutes
+        .flat_map(|minute| ALL_WS.map(|s| message(RUN, s, T0 + minute * MIN + 500, 100)))
+        .collect()
+}
+
+#[test]
+fn the_unsealed_tail_of_a_killed_run_is_unknown() {
+    // A clean run as a kill leaves it: sealed after five minutes, its
+    // journal flushed with every `stats` line for three more.
+    let dir = TempDir::new("lag-killed");
+    let config = config(dir.path());
+    let mut journal = vec![start(RUN, T0, &ALL_WS)];
+    for minute in 1..=8 {
+        if minute == 5 {
+            journal.push(sealed(RUN, T0 + 5 * MIN + 100));
+        }
+        journal.push(stats(RUN, T0 + minute * MIN + 200));
+    }
+    write(&config, every_stream(0..5), &journal);
+    let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+    assert!(pass, "{text}");
+    assert!(rows(&text, "EPISODE").is_empty(), "{text}");
+    assert_eq!(
+        pick(
+            &session(&text),
+            &[
+                "minutes",
+                "depth_minutes",
+                "stalled",
+                "silent",
+                "unknown",
+                "wide"
+            ]
+        ),
+        ["9", "5", "0", "0", "4", "0"]
+    );
+    for stream in ALL_WS {
+        let row = lag_row(&text, stream, T0 + 6 * MIN);
+        assert_eq!(pick(&row, &["n", "p99_ms", "bytes"]), ["unknown", "-", "-"]);
+    }
+
+    // A run that never sealed: nothing about it is known.
+    let dir = TempDir::new("lag-never-sealed");
+    let config = common::config(dir.path());
+    write(
+        &config,
+        Vec::new(),
+        &[journal[0].clone(), journal[3].clone()],
+    );
+    let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+    assert!(!pass, "{text}");
+    assert!(rows(&text, "EPISODE").is_empty(), "{text}");
+    assert!(text.contains("no WebSocket record received"), "{text}");
+    assert_eq!(
+        pick(&session(&text), &["minutes", "stalled", "unknown"]),
+        ["4", "0", "4"]
+    );
+
+    // The same capture with a `run_end` had a store that holds it all.
+    let dir = TempDir::new("lag-not-killed");
+    let config = common::config(dir.path());
+    journal.push(end(RUN, T0 + 8 * MIN + 300));
+    write(&config, every_stream(0..5), &journal);
+    let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+    assert!(pass, "{text}");
+    assert_eq!(
+        pick(&session(&text), &["stalled", "silent", "unknown", "wide"]),
+        ["3", "3", "0", "3"]
+    );
+}
+
+#[test]
+fn another_streams_later_file_does_not_prove_depth_silence() {
+    // Killed inside a seal pass: `aggTrade` was sealed up to minute 7, depth
+    // was not, and no `sealed` line says the pass was complete.
+    let dir = TempDir::new("lag-half-pass");
+    let config = config(dir.path());
+    let mut records = every_stream(0..5);
+    for minute in 5..8 {
+        records.push(message(RUN, "aggTrade", T0 + minute * MIN + 500, 100));
+    }
+    let journal = [
+        start(RUN, T0, &ALL_WS),
+        sealed(RUN, T0 + 5 * MIN),
+        stats(RUN, T0 + 8 * MIN - 1),
+    ];
+    write(&config, records, &journal);
+    let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+    assert!(pass, "{text}");
+    assert_eq!(lag_row(&text, "aggTrade", T0 + 6 * MIN)["n"], "1");
+    assert_eq!(lag_row(&text, "depth", T0 + 6 * MIN)["n"], "unknown");
+    assert_eq!(
+        pick(&session(&text), &["stalled", "silent", "unknown", "wide"]),
+        ["0", "0", "3", "0"]
+    );
+}
+
+#[test]
+fn an_unknown_minute_is_never_inside_an_episode() {
+    // Stalled before the kill and right after the restart, two minutes
+    // apart: what lies between is unknown, so these are two episodes.
+    let dir = TempDir::new("lag-unknown-between");
+    let config = config(dir.path());
+    let second = "20261006T010300Z";
+    let records = vec![
+        message(RUN, "depth", T0 + 500, 1_500),
+        message(second, "depth", T0 + 3 * MIN + 500, 1_500),
+    ];
+    let journal = [
+        start(RUN, T0, &["depth"]),
+        sealed(RUN, T0 + MIN - 1),
+        stats(RUN, T0 + 3 * MIN - 1),
+        start(second, T0 + 3 * MIN, &["depth"]),
+        end(second, T0 + 4 * MIN - 1),
+    ];
+    write(&config, records, &journal);
+    let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+    assert!(pass, "{text}");
+    assert_eq!(
+        pick(
+            &session(&text),
+            &["stalled", "unknown", "episodes", "short"]
+        ),
+        ["2", "2", "0", "2"]
+    );
+}
+
+#[test]
+fn streams_come_from_the_run_not_from_the_configuration() {
+    // The first run captured no depth, the second one did.
+    let dir = TempDir::new("lag-streams");
+    let config = config(dir.path());
+    let second = "20261006T010300Z";
+    let mut records = vec![message(second, "depth", T0 + 3 * MIN + 500, 100)];
+    for minute in 0..3 {
+        records.push(message(RUN, "markPrice", T0 + minute * MIN + 500, 100));
+    }
+    let journal = [
+        start(RUN, T0, &["markPrice", "openInterest"]),
+        end(RUN, T0 + 3 * MIN - 1),
+        start(second, T0 + 3 * MIN, &["depth", "depthSnapshot"]),
+        end(second, T0 + 4 * MIN - 1),
+    ];
+    write(&config, records, &journal);
+    let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+    assert!(!pass, "{text}");
+    assert!(
+        text.ends_with(&format!(
+            "FAIL: run {RUN} captured no depth stream, so its minutes are not judged\n"
+        )),
+        "{text}"
+    );
+    assert!(rows(&text, "EPISODE").is_empty(), "{text}");
+    // Only what a run captured has a row.
+    let captured: Vec<_> = rows(&text, "LAG")
+        .iter()
+        .map(|row| row["stream"].clone())
+        .collect();
+    assert_eq!(captured, ["markPrice", "markPrice", "markPrice", "depth"]);
+    assert_eq!(
+        pick(
+            &session(&text),
+            &["minutes", "depth_minutes", "stalled", "wide"]
+        ),
+        ["4", "1", "0", "0"]
+    );
+}
+
+#[test]
+fn records_of_an_unknown_run_alone_still_print_the_series() {
+    let dir = TempDir::new("lag-only-unknown");
+    let config = config(dir.path());
+    write(&config, vec![message(RUN, "depth", T0 + 500, 1_500)], &[]);
+    let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+    assert!(!pass, "{text}");
+    assert_eq!(lag_row(&text, "depth", T0)["max_ms"], "1500");
+    assert_eq!(pick(&session(&text), &["runs", "stalled"]), [RUN, "1"]);
+    assert!(
+        text.ends_with(&format!(
+            "FAIL: 1 records of run {RUN}, which has no run_start in the journal\n"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("no capture run"), "{text}");
 }

@@ -705,12 +705,12 @@ push time `E`; the 2026-12-11 addendum subtracted `event_time`, which is
 `T` on depth. Each figure is marked *measured* (read from the stored runs),
 *computed* (from figures already posted) or *inferred* (a conclusion).
 
-### b. The depth connection stalled alone
+### b. Depth fell behind, the other streams had late tails
 
 Section c of the 2026-12-11 addendum says that in the October sessions
 "every stream reached the host late at the same time", and speaks of "a
-stall in which every connection stops". That is wrong for most stalled
-minutes. A minute is stalled when its depth lag has a p99 of 1 s or more,
+stall in which every connection stops". That is too strong for most stalled
+minutes: only depth was late as a whole. A minute is stalled when its depth lag has a p99 of 1 s or more,
 or when no depth message arrived in it. The four October sessions have 570
 stalled minutes (all counts measured):
 
@@ -720,6 +720,10 @@ stalled minutes (all counts measured):
   whole path of about a minute, 2026-10-14 19:13 UTC, and 2026-10-15
   16:09 UTC, where only the `kline_1m` median was over its bound, at
   351 ms. `aggTrade` had a median above 1 s in 27 of the 480.
+  The other streams were not undisturbed, though. By depth's own bound, a
+  p99 of 1 s or more, at least one of them was over it in 305 of the 480
+  minutes (`kline_1m` 220, `aggTrade` 209, `markPrice` 97), against 80 of
+  the 1 140 other minutes of these sessions.
 - **90 without any message on any stream.** Here the whole path was down:
   2026-10-14 from 15:46 to 15:51 UTC (connect timeouts), and the last 84
   minutes of the 2026-10-20 session (section c).
@@ -731,12 +735,14 @@ depth *lateness* p99 of 812 ms and read the small lateness as a delay
 common to all streams. That p99 counts only diffs pushed while the book was
 synced, which in the 2026-10-15 session were 177 714 of 242 517. Over all
 diffs of that session the lag has a p99 of 37.1 s, and 26 % of them
-(63 966) are over 2 s late (measured; the counts are the #99 replay
-harness's).
+(63 962 by `E`; 63 966 by `T`, as the #99 replay harness counted) are over
+2 s late (measured).
 
-**The cause stays open.** The figures support packet loss that caps the one
-connection that carries the most data (inferred). Where on the path is not
-known, and no socket data was kept in October. #236 tracks it.
+**The cause stays open.** Depth lagged persistently, while the typical
+message of `markPrice` and `kline_1m` came on time and only their tails were
+late. That fits packet loss on a path all connections share, which holds
+back the one that carries the most data (inferred). Where on the path is
+not known, and no socket data was kept in October. #236 tracks it.
 
 ### c. The covered hours
 

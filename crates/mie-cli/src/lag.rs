@@ -7,9 +7,30 @@
 //! streams. It is read-only and works on every stored live run.
 //!
 //! **Runs.** A run spans from its `run_start` to its `run_end`, or to its
-//! last journal line when it crashed. The series holds every minute the span
-//! of a run touches and every minute with a record; a minute between two
-//! runs belongs to neither and is not printed.
+//! last journal line when it was killed or still runs. The series holds
+//! every minute the span of a run touches and every minute with a record; a
+//! minute between two runs belongs to neither and is not printed. The
+//! streams of a run are those its `run_start` lists, whatever today's
+//! configuration captures: only they can be silent, and a stream without a
+//! row in a minute was not captured in it. A run without depth fails the
+//! report, since nothing can be judged about it.
+//!
+//! **What the store can hold.** The report reads sealed files, and a
+//! capture seals every 300 s but flushes its journal every 60 s. The
+//! journal of a run without `run_end` therefore reaches past its data: the
+//! last records were lost with the kill, or are not sealed yet. The
+//! `sealed` line of a run is written after a pass over the open files of
+//! *every* stream, so up to the last one a missing record was never
+//! received (or still queued for the store, which hides a whole minute only
+//! if the pass takes a minute). After it, absence says nothing, and such a
+//! minute is *unknown* (below). A file alone moves the boundary for no
+//! stream: a pass that was cut short, or a rotation by size, seals one
+//! stream and not the others. The boundary errs towards unknown: a pass
+//! with nothing to seal writes no line, so an outage that lasts until the
+//! kill is unknown too. A run with a `run_end` sealed everything before it,
+//! and all of its span counts. The exception is a capture that a failed
+//! write or seal stopped: it has a `run_end` with exit code 1, and its lost
+//! tail reads as silence.
 //!
 //! **Selection.** Raw files are selected by event time, which is not the
 //! receive time: the window is widened by [`BEFORE_MS`] and [`AFTER_MS`] and
@@ -17,10 +38,14 @@
 //!
 //! **Definitions.**
 //!
-//! - *Silent* minute of a stream: no record, although a run's span and the
-//!   window cover the whole minute. A minute covered in part (the first or
-//!   last of a run) prints `n` 0 but is not silent: a run that starts at
-//!   :59.9 says nothing about the feed.
+//! - *Unknown* minute of a stream: no record in the store, and part of the
+//!   run's time in it lies after the last seal pass of a run without
+//!   `run_end`. It prints `n` `unknown`, is never silent, stalled or wide,
+//!   and never lies inside an episode.
+//! - *Silent* minute of a stream: no record, although the known span of a
+//!   run that captured the stream, and the window, cover the whole minute. A
+//!   minute covered in part (the first or last of a run) prints `n` 0 but is
+//!   not silent: a run that starts at :59.9 says nothing about the feed.
 //! - *Stalled* minute: depth p99 of at least [`STALL_P99_MS`], or a silent
 //!   depth minute. Only depth is pushed at a fixed rate of ten a second;
 //!   `aggTrade` and `forceOrder` are event-driven, so their silence is none.
@@ -77,8 +102,18 @@ const LATE_MS: i64 = 400;
 /// only depth stalled was 3.6 s in the 2026-10-15 session of #99.
 const WIDE_LAG_MS: i64 = 10_000;
 
+/// The WebSocket streams, whose messages carry a push time.
+fn ws_streams() -> impl Iterator<Item = BinanceStream> {
+    BinanceStream::ALL
+        .into_iter()
+        .filter(|s| s.ws_route().is_some())
+}
+
 /// Writes the report on `[from_ms, to_ms)` to `out`; returns whether every
-/// run of the window has records and every record a run.
+/// run of the window captured depth and has records, and every record a run.
+///
+/// `config` names the store, the journal and the instrument; its stream list
+/// is not read.
 ///
 /// # Errors
 ///
@@ -90,14 +125,6 @@ pub fn run(
     to_ms: i64,
     out: &mut dyn Write,
 ) -> Result<bool, String> {
-    let configured = config.streams().map_err(|e| e.to_string())?;
-    let streams: Vec<BinanceStream> = BinanceStream::ALL
-        .into_iter()
-        .filter(|s| s.ws_route().is_some() && configured.contains(s))
-        .collect();
-    if streams.is_empty() {
-        return Err("the configuration captures no WebSocket stream".to_owned());
-    }
     let path = &config.paths.journal;
     let journal =
         std::fs::read(path).map_err(|e| format!("read journal {}: {e}", path.display()))?;
@@ -107,7 +134,7 @@ pub fn run(
         &config.instrument.symbol,
     );
 
-    let mut series = Series::new(streams);
+    let mut series = Series::new();
     let store = crate::store::raw_store(&config.paths.raw_root, &config.paths.cold_roots)?;
     let received = read_records(&store, config, from_ms, to_ms, &mut series)?;
 
@@ -122,7 +149,7 @@ pub fn run(
     // A run whose span misses the window still counts when it has records in
     // it: a crash can lose the journal's tail but not the sealed files.
     spans.retain(|run, span| span.overlaps(from_ms, to_ms) || received.contains_key(run));
-    if spans.is_empty() {
+    if spans.is_empty() && received.is_empty() {
         problems.push(format!("no capture run in [{from_ms}, {to_ms})"));
     }
     for (run, span) in &spans {
@@ -132,11 +159,21 @@ pub fn run(
                 "run {run}: no WebSocket record received in [{from_ms}, {to_ms})"
             ));
         }
+        if !span.streams.contains(&BinanceStream::Depth) {
+            problems.push(format!(
+                "run {run} captured no depth stream, so its minutes are not judged"
+            ));
+        }
     }
 
     let io = |e: std::io::Error| e.to_string();
-    if !spans.is_empty() {
-        let runs: Vec<&str> = spans.keys().map(String::as_str).collect();
+    if !series.minutes.is_empty() {
+        let runs: BTreeSet<&str> = spans
+            .keys()
+            .chain(received.keys())
+            .map(String::as_str)
+            .collect();
+        let runs: Vec<&str> = runs.into_iter().collect();
         series.finish();
         series
             .write(&runs.join(","), from_ms, to_ms, out)
@@ -163,7 +200,7 @@ fn read_records(
         end: EventTime::from_millis(to_ms.saturating_add(AFTER_MS)),
     };
     let mut received: BTreeMap<String, u64> = BTreeMap::new();
-    for (index, stream) in series.streams.clone().into_iter().enumerate() {
+    for (index, stream) in ws_streams().enumerate() {
         let key = RawStreamKey::new(
             &config.instrument.source,
             &config.instrument.symbol,
@@ -197,13 +234,17 @@ fn read_records(
 }
 
 /// The wall-clock span of one run, both ends inclusive, in ms.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Span {
     start: i64,
     /// `run_end`, or the run's last journal line so far.
     end: i64,
     /// `run_end` was read: a replication line after it does not move `end`.
     ended: bool,
+    /// The last `sealed` line.
+    sealed: Option<i64>,
+    /// The streams its `run_start` lists.
+    streams: BTreeSet<BinanceStream>,
 }
 
 impl Span {
@@ -211,6 +252,17 @@ impl Span {
     /// was not.
     fn overlaps(&self, from: i64, to: i64) -> bool {
         self.start < to && (self.end > from || self.start >= from)
+    }
+
+    /// The last ms up to which a record missing in the store was never
+    /// received (module docs); `None` when no part of the run is that well
+    /// known.
+    fn known_until(&self) -> Option<i64> {
+        if self.ended {
+            Some(self.end)
+        } else {
+            self.sealed
+        }
     }
 }
 
@@ -239,14 +291,25 @@ fn spans(journal: &[u8], source: &str, symbol: &str) -> BTreeMap<String, Span> {
                 start: at,
                 end: at,
                 ended: false,
+                sealed: None,
+                streams: BTreeSet::new(),
             });
             span.end = at;
             span.ended = false;
+            let listed = value["streams"].as_array().into_iter().flatten();
+            span.streams.extend(
+                listed
+                    .filter_map(Value::as_str)
+                    .filter_map(BinanceStream::from_raw_name),
+            );
         } else if let Some(span) = spans.get_mut(run)
             && !span.ended
         {
             span.end = at;
             span.ended = kind == "run_end";
+            if kind == "sealed" {
+                span.sealed = Some(at);
+            }
         }
     }
     spans
@@ -255,6 +318,12 @@ fn spans(journal: &[u8], source: &str, symbol: &str) -> BTreeMap<String, Span> {
 /// The messages of one stream received in one minute.
 #[derive(Debug, Clone, Default)]
 struct Cell {
+    /// A run that touches the minute captured the stream.
+    captured: bool,
+    /// The known span of such a run and the window cover the whole minute.
+    whole: bool,
+    /// Part of the minute lies after what is known of such a run.
+    unknown: bool,
     /// Every message, also one without a push time.
     n: u64,
     /// One lag per message with a push time; sorted by [`Series::finish`].
@@ -269,43 +338,38 @@ impl Cell {
     fn max(&self) -> Option<i64> {
         self.lags.last().copied()
     }
-}
 
-/// One UTC minute of the series.
-#[derive(Debug, Clone)]
-struct Minute {
-    /// A run's span and the window cover the whole minute.
-    whole: bool,
-    /// One cell per stream of the series.
-    cells: Vec<Cell>,
-}
+    /// Whether the stream has a row in this minute.
+    fn present(&self) -> bool {
+        self.captured || self.n > 0
+    }
 
-impl Minute {
-    fn silent(&self, stream: usize) -> bool {
-        self.whole && self.cells[stream].n == 0
+    fn silent(&self) -> bool {
+        self.n == 0 && self.whole
+    }
+
+    fn unknown(&self) -> bool {
+        self.n == 0 && self.unknown
     }
 }
 
-/// The per-minute series: minutes since the epoch, one cell per stream.
+/// The per-minute series: minutes since the epoch, one cell per stream of
+/// [`ws_streams`].
 struct Series {
-    streams: Vec<BinanceStream>,
-    minutes: BTreeMap<i64, Minute>,
+    minutes: BTreeMap<i64, Vec<Cell>>,
 }
 
 impl Series {
-    fn new(streams: Vec<BinanceStream>) -> Self {
+    fn new() -> Self {
         Self {
-            streams,
             minutes: BTreeMap::new(),
         }
     }
 
-    fn minute(&mut self, minute: i64) -> &mut Minute {
-        let streams = self.streams.len();
-        self.minutes.entry(minute).or_insert_with(|| Minute {
-            whole: false,
-            cells: vec![Cell::default(); streams],
-        })
+    fn minute(&mut self, minute: i64) -> &mut Vec<Cell> {
+        self.minutes
+            .entry(minute)
+            .or_insert_with(|| vec![Cell::default(); ws_streams().count()])
     }
 
     /// Adds one payload of `stream` (an index) to its receive minute. The
@@ -313,7 +377,7 @@ impl Series {
     /// not a zero.
     fn add(&mut self, receive_ms: i64, stream: usize, payload: &[u8]) {
         let push = push_time(payload);
-        let cell = &mut self.minute(receive_ms.div_euclid(MINUTE_MS)).cells[stream];
+        let cell = &mut self.minute(receive_ms.div_euclid(MINUTE_MS))[stream];
         cell.n += 1;
         cell.bytes += payload.len() as u64;
         match push {
@@ -328,57 +392,61 @@ impl Series {
         if first > last {
             return;
         }
+        let known = span.known_until().map(|until| until.min(last));
         for minute in first.div_euclid(MINUTE_MS)..=last.div_euclid(MINUTE_MS) {
             let opens = minute * MINUTE_MS;
-            let whole = first <= opens && last >= opens + MINUTE_MS - 1;
-            self.minute(minute).whole |= whole;
+            let closes = opens + MINUTE_MS - 1;
+            let whole = first <= opens && known.is_some_and(|until| until >= closes);
+            let unknown = known.is_none_or(|until| until < closes.min(last));
+            for (cell, stream) in self.minute(minute).iter_mut().zip(ws_streams()) {
+                if span.streams.contains(&stream) {
+                    cell.captured = true;
+                    cell.whole |= whole;
+                    cell.unknown |= unknown;
+                }
+            }
         }
     }
 
     /// Sorts the lags, which every quantile below relies on.
     fn finish(&mut self) {
-        for cell in self.minutes.values_mut().flat_map(|m| &mut m.cells) {
+        for cell in self.minutes.values_mut().flatten() {
             cell.lags.sort_unstable();
         }
     }
 
+    /// The index of `stream`; `None` when no minute has a row of it.
     fn index_of(&self, stream: BinanceStream) -> Option<usize> {
-        self.streams.iter().position(|s| *s == stream)
+        let index = ws_streams().position(|s| s == stream)?;
+        let present = self.minutes.values().any(|cells| cells[index].present());
+        present.then_some(index)
     }
 
-    /// The stalled minutes, in order; empty without a depth stream.
-    fn stalled(&self) -> Vec<i64> {
-        let Some(depth) = self.index_of(BinanceStream::Depth) else {
+    /// The minutes whose cell of `stream` (an index) passes `test`, in order.
+    fn minutes_where(&self, stream: Option<usize>, test: impl Fn(&Cell) -> bool) -> Vec<i64> {
+        let Some(stream) = stream else {
             return Vec::new();
         };
         self.minutes
             .iter()
-            .filter(|(_, m)| {
-                m.silent(depth)
-                    || percentile(&m.cells[depth].lags, 99).is_some_and(|p| p >= STALL_P99_MS)
-            })
+            .filter(|(_, cells)| test(&cells[stream]))
             .map(|(minute, _)| *minute)
             .collect()
     }
 
-    /// How many of `minutes` are wide; `None` without a `markPrice` stream.
-    fn wide<'a>(&self, minutes: impl IntoIterator<Item = &'a i64>) -> Option<usize> {
-        let mark = self.index_of(BinanceStream::MarkPrice)?;
-        let wide = minutes
+    /// How many of `minutes` have a cell of `stream` (an index) that passes
+    /// `test`; `None` without the stream.
+    fn count<'a>(
+        &self,
+        stream: Option<usize>,
+        minutes: impl IntoIterator<Item = &'a i64>,
+        test: impl Fn(&Cell) -> bool,
+    ) -> Option<usize> {
+        let stream = stream?;
+        let cells = minutes
             .into_iter()
-            .filter_map(|minute| self.minutes.get(minute))
-            .filter(|m| m.silent(mark) || m.cells[mark].max().is_some_and(|l| l >= WIDE_LAG_MS));
-        Some(wide.count())
-    }
-
-    /// How many of `minutes` are silent on depth; `None` without depth.
-    fn silent<'a>(&self, minutes: impl IntoIterator<Item = &'a i64>) -> Option<usize> {
-        let depth = self.index_of(BinanceStream::Depth)?;
-        let silent = minutes
-            .into_iter()
-            .filter_map(|minute| self.minutes.get(minute))
-            .filter(|m| m.silent(depth));
-        Some(silent.count())
+            .filter_map(|minute| self.minutes.get(minute));
+        Some(cells.filter(|cells| test(&cells[stream])).count())
     }
 
     /// The sorted depth lags of `minutes`.
@@ -389,7 +457,7 @@ impl Series {
         let mut lags: Vec<i64> = minutes
             .into_iter()
             .filter_map(|minute| self.minutes.get(minute))
-            .flat_map(|m| m.cells[depth].lags.iter().copied())
+            .flat_map(|cells| cells[depth].lags.iter().copied())
             .collect();
         lags.sort_unstable();
         lags
@@ -402,14 +470,22 @@ impl Series {
             "#LAG\tminute_ms\tminute_utc\tstream\tn\tp50_ms\tp99_ms\tmax_ms\tover_{LATE_MS}ms\t\
              bytes\tno_push_time"
         )?;
-        for (minute, row) in &self.minutes {
-            for (stream, cell) in self.streams.iter().zip(&row.cells) {
-                writeln!(
+        for (minute, cells) in &self.minutes {
+            for (stream, cell) in ws_streams().zip(cells).filter(|(_, cell)| cell.present()) {
+                write!(
                     out,
-                    "LAG\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    "LAG\t{}\t{}\t{}\t",
                     minute * MINUTE_MS,
                     minute_utc(*minute),
-                    stream.raw_name(),
+                    stream.raw_name()
+                )?;
+                if cell.unknown() {
+                    writeln!(out, "unknown\t-\t-\t-\t-\t-\t-")?;
+                    continue;
+                }
+                writeln!(
+                    out,
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     cell.n,
                     or_dash(percentile(&cell.lags, 50)),
                     or_dash(percentile(&cell.lags, 99)),
@@ -421,8 +497,11 @@ impl Series {
             }
         }
 
-        let stalled = self.stalled();
-        let episodes = episodes(&stalled);
+        let depth = self.index_of(BinanceStream::Depth);
+        let mark = self.index_of(BinanceStream::MarkPrice);
+        let stalled = self.minutes_where(depth, stalled);
+        let unknown = self.minutes_where(depth, Cell::unknown);
+        let episodes = episodes(&stalled, &unknown);
         writeln!(
             out,
             "#EPISODE\tfirst_minute_ms\tfirst_minute_utc\tlast_minute_utc\tkind\tminutes\tstalled\t\
@@ -444,21 +523,20 @@ impl Series {
                 },
                 last - first + 1,
                 episode.len(),
-                or_dash(self.silent(episode)),
-                or_dash(self.wide(episode)),
+                or_dash(self.count(depth, episode, Cell::silent)),
+                or_dash(self.count(mark, episode, wide)),
                 or_dash(percentile(&lags, 99)),
                 or_dash(lags.last())
             )?;
         }
 
         // Without a depth stream nothing was judged: a dash, not a zero.
-        let depth = self.index_of(BinanceStream::Depth);
         let judged = |count: usize| or_dash(depth.map(|_| count));
         let short = episodes.iter().filter(|e| e.len() == 1).count();
         let mut depth_bytes: Vec<u64> = depth.map_or_else(Vec::new, |depth| {
             self.minutes
                 .values()
-                .map(|m| &m.cells[depth])
+                .map(|cells| &cells[depth])
                 .filter(|cell| cell.n > 0)
                 .map(|cell| cell.bytes)
                 .collect()
@@ -468,30 +546,41 @@ impl Series {
         writeln!(
             out,
             "#SESSION\tfrom_ms\tto_ms\truns\tminutes\tdepth_minutes\tdepth_p99_ms\tdepth_max_ms\t\
-             depth_p50_bytes_per_minute\tstalled\tsilent\tepisodes\tshort\twide"
+             depth_p50_bytes_per_minute\tstalled\tsilent\tunknown\tepisodes\tshort\twide"
         )?;
         writeln!(
             out,
-            "SESSION\t{from}\t{to}\t{runs}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "SESSION\t{from}\t{to}\t{runs}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             self.minutes.len(),
             judged(depth_bytes.len()),
             or_dash(percentile(&lags, 99)),
             or_dash(lags.last()),
             or_dash(percentile(&depth_bytes, 50)),
             judged(stalled.len()),
-            or_dash(self.silent(self.minutes.keys())),
+            or_dash(self.count(depth, self.minutes.keys(), Cell::silent)),
+            judged(unknown.len()),
             judged(episodes.len() - short),
             judged(short),
-            or_dash(self.wide(self.minutes.keys()))
+            or_dash(self.count(mark, self.minutes.keys(), wide))
         )
     }
 }
 
+/// Whether a depth cell makes its minute stalled.
+fn stalled(depth: &Cell) -> bool {
+    depth.silent() || percentile(&depth.lags, 99).is_some_and(|p| p >= STALL_P99_MS)
+}
+
+/// Whether a `markPrice` cell makes its minute wide.
+fn wide(mark: &Cell) -> bool {
+    mark.silent() || mark.max().is_some_and(|lag| lag >= WIDE_LAG_MS)
+}
+
 /// Groups sorted stalled minutes into episodes: neighbours with at most
-/// [`MERGE_GAP`] minutes between them belong together.
-fn episodes(stalled: &[i64]) -> Vec<Vec<i64>> {
+/// [`MERGE_GAP`] minutes between them, none of them unknown, belong together.
+fn episodes(stalled: &[i64], unknown: &[i64]) -> Vec<Vec<i64>> {
     stalled
-        .chunk_by(|a, b| b - a - 1 <= MERGE_GAP)
+        .chunk_by(|a, b| b - a - 1 <= MERGE_GAP && !unknown.iter().any(|m| a < m && m < b))
         .map(<[i64]>::to_vec)
         .collect()
 }
@@ -516,24 +605,37 @@ fn or_dash<T: Display>(value: Option<T>) -> String {
 mod tests {
     use super::*;
 
-    const DEPTH: usize = 1;
-    const MARK: usize = 0;
+    const MARK: usize = 1;
+    const DEPTH: usize = 4;
     const MIN: i64 = MINUTE_MS;
 
-    /// `markPrice` and depth over the minutes `0..minutes` of one run, no
-    /// record yet.
+    /// The minutes `0..minutes` of one ended run, no record yet.
     fn series(minutes: i64) -> Series {
-        let mut series = Series::new(vec![BinanceStream::MarkPrice, BinanceStream::Depth]);
+        let mut series = Series::new();
         series.cover(&span(0, minutes * MIN), 0, minutes * MIN);
         series
     }
 
+    /// An ended run that captured `markPrice` and depth.
     fn span(start: i64, end: i64) -> Span {
         Span {
             start,
             end,
             ended: true,
+            sealed: None,
+            streams: BTreeSet::from([BinanceStream::MarkPrice, BinanceStream::Depth]),
         }
+    }
+
+    fn stalled_minutes(series: &Series) -> Vec<i64> {
+        series.minutes_where(Some(DEPTH), stalled)
+    }
+
+    #[test]
+    fn the_indexes_name_their_streams() {
+        let streams: Vec<_> = ws_streams().collect();
+        assert_eq!(streams[MARK], BinanceStream::MarkPrice);
+        assert_eq!(streams[DEPTH], BinanceStream::Depth);
     }
 
     /// Adds one message received at `receive_ms` with `lag`.
@@ -547,7 +649,7 @@ mod tests {
         let mut s = series(1);
         add(&mut s, DEPTH, 30_000, 77);
         s.finish();
-        let cell = &s.minutes[&0].cells[DEPTH];
+        let cell = &s.minutes[&0][DEPTH];
         assert_eq!(cell.n, 1);
         assert_eq!(percentile(&cell.lags, 50), Some(77));
         assert_eq!(percentile(&cell.lags, 99), Some(77));
@@ -571,15 +673,18 @@ mod tests {
         add(&mut s, DEPTH, 10, 999);
         add(&mut s, DEPTH, MIN + 10, 1_000);
         s.finish();
-        assert_eq!(s.stalled(), [1]);
+        assert_eq!(stalled_minutes(&s), [1]);
     }
 
     #[test]
     fn episode_merge_gap() {
         // Two minutes between 10 and 13, three between 13 and 17.
-        assert_eq!(episodes(&[10, 13, 17]), [vec![10, 13], vec![17]]);
-        assert_eq!(episodes(&[10, 11, 12]), [vec![10, 11, 12]]);
-        assert!(episodes(&[]).is_empty());
+        assert_eq!(episodes(&[10, 13, 17], &[]), [vec![10, 13], vec![17]]);
+        assert_eq!(episodes(&[10, 11, 12], &[]), [vec![10, 11, 12]]);
+        assert!(episodes(&[], &[]).is_empty());
+        // An unknown minute splits, one outside changes nothing.
+        assert_eq!(episodes(&[10, 13], &[12]), [vec![10], vec![13]]);
+        assert_eq!(episodes(&[10, 13], &[9, 14]), [vec![10, 13]]);
     }
 
     #[test]
@@ -588,27 +693,27 @@ mod tests {
         add(&mut s, DEPTH, 1_000, -250);
         add(&mut s, DEPTH, 1_100, 40);
         s.finish();
-        assert_eq!(s.minutes[&0].cells[DEPTH].lags, [-250, 40]);
-        assert!(s.stalled().is_empty());
+        assert_eq!(s.minutes[&0][DEPTH].lags, [-250, 40]);
+        assert!(stalled_minutes(&s).is_empty());
     }
 
     /// Only a minute covered as a whole can be silent.
     #[test]
     fn a_minute_covered_in_part_is_not_silent() {
-        let mut s = Series::new(vec![BinanceStream::MarkPrice, BinanceStream::Depth]);
+        let mut s = Series::new();
         // Up from 0:59.999 to 3:59.998: minutes 1 and 2 as a whole.
         s.cover(&span(MIN - 1, 4 * MIN - 2), 0, 10 * MIN);
         s.finish();
         assert_eq!(s.minutes.keys().copied().collect::<Vec<_>>(), [0, 1, 2, 3]);
-        assert_eq!(s.stalled(), [1, 2]);
+        assert_eq!(stalled_minutes(&s), [1, 2]);
         // One millisecond more covers minute 3 too.
         s.cover(&span(MIN - 1, 4 * MIN - 1), 0, 10 * MIN);
-        assert_eq!(s.stalled(), [1, 2, 3]);
+        assert_eq!(stalled_minutes(&s), [1, 2, 3]);
         // The window's edge clips a minute like a run's.
-        let mut s = Series::new(vec![BinanceStream::MarkPrice, BinanceStream::Depth]);
+        let mut s = Series::new();
         s.cover(&span(0, 10 * MIN), 1, 2 * MIN);
         assert_eq!(s.minutes.keys().copied().collect::<Vec<_>>(), [0, 1]);
-        assert_eq!(s.stalled(), [1]);
+        assert_eq!(stalled_minutes(&s), [1]);
     }
 
     #[test]
@@ -617,11 +722,9 @@ mod tests {
         add(&mut s, MARK, 10, 9_999);
         add(&mut s, MARK, MIN + 10, 10_000);
         s.finish();
-        assert_eq!(s.wide(&[0]), Some(0));
-        assert_eq!(s.wide(&[1]), Some(1));
-        assert_eq!(s.wide(&[2]), Some(1));
-        let s = Series::new(vec![BinanceStream::Depth]);
-        assert_eq!(s.wide(&[0]), None);
+        assert_eq!(s.minutes_where(Some(MARK), wide), [1, 2]);
+        assert_eq!(s.count(Some(MARK), &[0, 1], wide), Some(1));
+        assert_eq!(s.count(None, &[0, 1], wide), None);
     }
 
     fn journal(lines: &[Value]) -> Vec<u8> {
@@ -647,15 +750,55 @@ mod tests {
         bytes.extend_from_slice(br#"{"type":"stats","run_id":"b","at_ms":1700,"no"#);
         let spans = spans(&bytes, "binance-um", "BTCUSDT");
         assert_eq!(spans.len(), 2);
-        assert_eq!(spans["a"], span(100, 300));
+        let of = |run: &str| (spans[run].start, spans[run].end, spans[run].known_until());
+        assert_eq!(of("a"), (100, 300, Some(300)));
+        assert_eq!(of("b"), (1_000, 1_500, None));
+    }
+
+    #[test]
+    fn a_run_without_run_end_is_known_up_to_its_last_seal_pass() {
+        let mut start = line("run_start", "a", 100);
+        start["streams"] = serde_json::json!(["depth", "openInterest", "no such stream"]);
+        let mut lines = vec![
+            start,
+            line("sealed", "a", 400),
+            line("sealed", "a", 700),
+            line("stats", "a", 900),
+        ];
+        let parsed = spans(&journal(&lines), "binance-um", "BTCUSDT");
         assert_eq!(
-            spans["b"],
-            Span {
-                start: 1_000,
-                end: 1_500,
-                ended: false
-            }
+            (parsed["a"].end, parsed["a"].known_until()),
+            (900, Some(700))
         );
+        assert_eq!(
+            parsed["a"].streams,
+            BTreeSet::from([BinanceStream::OpenInterest, BinanceStream::Depth])
+        );
+        lines.push(line("run_end", "a", 950));
+        let parsed = spans(&journal(&lines), "binance-um", "BTCUSDT");
+        assert_eq!(parsed["a"].known_until(), Some(950));
+    }
+
+    /// The boundary is exact: a minute is known once the seal pass came at
+    /// or after its last millisecond.
+    #[test]
+    fn a_minute_is_unknown_when_the_seal_pass_came_inside_it() {
+        let state = |sealed: i64| {
+            let mut s = Series::new();
+            let run = Span {
+                ended: false,
+                sealed: Some(sealed),
+                ..span(0, 3 * MIN - 1)
+            };
+            s.cover(&run, 0, 10 * MIN);
+            (
+                stalled_minutes(&s),
+                s.minutes_where(Some(DEPTH), Cell::unknown),
+            )
+        };
+        assert_eq!(state(2 * MIN - 1), (vec![0, 1], vec![2]));
+        assert_eq!(state(2 * MIN - 2), (vec![0], vec![1, 2]));
+        assert_eq!(state(3 * MIN - 1), (vec![0, 1, 2], vec![]));
     }
 
     #[test]
