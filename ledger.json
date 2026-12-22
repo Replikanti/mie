@@ -2645,16 +2645,16 @@
    "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
    "epic": null,
    "order": 103,
-   "state": "implementing",
+   "state": "pr-review",
    "owner": "5e9a004f",
    "user": "ylohnitram",
    "machine": "df82df",
    "session": true,
    "dispatched": true,
    "parked": null,
-   "pr": 239,
+   "pr": 240,
    "note": "PR 1/3 merged (#239); PR 2 in progress",
-   "updated_at": "2026-12-22T16:36:07+00:00",
+   "updated_at": "2026-12-22T18:14:51+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2666,14 +2666,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T17:40:27+00:00",
-   "issue": 219,
-   "from": "claimed",
-   "to": "stopped",
-   "by": "956478e4",
-   "note": "scout RESCOPE: case 2 needs an ADR (4 open questions); split case 1 (R2b, MEDIUM) from case 2 (new needs-adr issue), then re-scout"
-  },
   {
    "at": "2026-11-15T18:03:04+00:00",
    "issue": 227,
@@ -3065,6 +3057,14 @@
    "to": "implementing",
    "by": "5e9a004f",
    "note": "PR 1/3 merged (#239); PR 2 in progress"
+  },
+  {
+   "at": "2026-12-22T18:14:51+00:00",
+   "issue": 236,
+   "from": "implementing",
+   "to": "pr-review",
+   "by": "5e9a004f",
+   "note": null
   }
  ],
  "open": [
@@ -3092,7 +3092,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-22T16:36:07+00:00",
+ "updated_at": "2026-12-22T18:14:51+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
