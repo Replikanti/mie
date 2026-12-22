@@ -2645,7 +2645,7 @@
    "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
    "epic": null,
    "order": 103,
-   "state": "pr-review",
+   "state": "implementing",
    "owner": "5e9a004f",
    "user": "ylohnitram",
    "machine": "df82df",
@@ -2653,8 +2653,8 @@
    "dispatched": true,
    "parked": null,
    "pr": 239,
-   "note": "",
-   "updated_at": "2026-12-22T13:43:49+00:00",
+   "note": "PR 1/3 merged (#239); PR 2 in progress",
+   "updated_at": "2026-12-22T16:36:07+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2666,14 +2666,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T17:39:33+00:00",
-   "issue": 219,
-   "from": "ready",
-   "to": "claimed",
-   "by": "956478e4",
-   "note": ""
-  },
   {
    "at": "2026-11-15T17:40:27+00:00",
    "issue": 219,
@@ -3065,6 +3057,14 @@
    "to": "pr-review",
    "by": "5e9a004f",
    "note": null
+  },
+  {
+   "at": "2026-12-22T16:36:07+00:00",
+   "issue": 236,
+   "from": "pr-review",
+   "to": "implementing",
+   "by": "5e9a004f",
+   "note": "PR 1/3 merged (#239); PR 2 in progress"
   }
  ],
  "open": [
@@ -3092,7 +3092,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-22T13:43:49+00:00",
+ "updated_at": "2026-12-22T16:36:07+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
