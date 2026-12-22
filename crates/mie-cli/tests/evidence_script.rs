@@ -176,6 +176,8 @@ fn script_samples_unread_socket() {
     assert!(sum(4) >= 32_768 && sum(5) >= 1, "{report}");
     assert!(sum(21) >= 10 && sum(22) == 0, "near: {report}");
     assert!(sum(24) >= 10 && sum(25) == 0, "far: {report}");
+    // The pings cross the loopback device, which stands for the uplink.
+    assert!(sum(31) > 0 && sum(32) > 0, "uplink bytes: {report}");
 }
 
 /// `ss` leaves a zero counter out, and prints no counter at all when it

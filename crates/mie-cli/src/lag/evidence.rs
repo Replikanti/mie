@@ -80,8 +80,9 @@ struct Tick {
     link: u64,
     link_up: Option<bool>,
     link_drops: Option<u64>,
-    /// Bytes the uplink received.
+    /// Bytes the uplink received, and those it sent.
     link_bytes: Option<u64>,
+    link_sent: Option<u64>,
     uplink: Option<&'static str>,
 }
 
@@ -150,8 +151,9 @@ pub(super) struct Minute {
     pub(super) socket_drops: u64,
     pub(super) softnet_drops: u64,
     pub(super) link_drops: u64,
-    /// Bytes the uplink received for the whole host. Only printed.
+    /// Bytes the uplink received and sent for the whole host. Only printed.
     pub(super) link_bytes: Option<u64>,
+    pub(super) link_sent: Option<u64>,
     /// Ticks with the uplink down.
     pub(super) link_down: u64,
     /// The uplink became another interface.
@@ -265,6 +267,7 @@ impl Evidence {
                         link_up: system.link_up,
                         link_drops: system.link_drops,
                         link_bytes: system.link_bytes,
+                        link_sent: system.link_sent,
                         uplink: link,
                     });
                     tick = Tick::default();
@@ -307,6 +310,7 @@ struct System {
     link_up: Option<bool>,
     link_drops: Option<u64>,
     link_bytes: Option<u64>,
+    link_sent: Option<u64>,
     sockets: Option<usize>,
 }
 
@@ -373,6 +377,7 @@ impl<'a> Sample<'a> {
                     up,
                     drops,
                     bytes,
+                    sent @ ..,
                     sockets,
                 ],
             ) => {
@@ -392,6 +397,12 @@ impl<'a> Sample<'a> {
                     },
                     link_drops: known(drops)?,
                     link_bytes: known(bytes)?,
+                    // The first files of this format do not have it.
+                    link_sent: match sent {
+                        [] => None,
+                        [sent] => known(sent)?,
+                        _ => return None,
+                    },
                     sockets: known(sockets)?,
                 })
             }
@@ -730,8 +741,13 @@ impl Minute {
         self.depth_delay_ns += growth(old.depth_delay, new.depth_delay).unwrap_or(0);
         if old.link == new.link {
             self.link_drops += growth(old.link_drops, new.link_drops).unwrap_or(0);
-            if let Some(bytes) = growth(old.link_bytes, new.link_bytes) {
-                self.link_bytes = Some(self.link_bytes.unwrap_or(0) + bytes);
+            for (sum, old, new) in [
+                (&mut self.link_bytes, old.link_bytes, new.link_bytes),
+                (&mut self.link_sent, old.link_sent, new.link_sent),
+            ] {
+                if let Some(bytes) = growth(old, new) {
+                    *sum = Some(sum.unwrap_or(0) + bytes);
+                }
             }
         } else {
             self.link_changed = true;
@@ -856,15 +872,16 @@ mod tests {
         // another interface.
         let lines = [
             sys(20, 20, "5\t5\t1\t1\t900\t9", 0),
-            sys(1_020, 1_020, "0\t0\t2\t1\t950\t70", 0),
-            sys(2_020, 2_020, "1\t2\t2\t1\t954\t100", 0),
-            sys(3_020, 3_020, "1\t2\t2\t1\t954\t-", 0),
+            sys(1_020, 1_020, "0\t0\t2\t1\t950\t70\t50", 0),
+            sys(2_020, 2_020, "1\t2\t2\t1\t954\t100\t90", 0),
+            sys(3_020, 3_020, "1\t2\t2\t1\t954\t-\t-", 0),
         ]
         .concat();
         let down = connections(&[]);
         let minute = by_minute(&[parse(&lines)], &down, &[], ALL)[&0].clone();
         assert_eq!((minute.socket_drops, minute.softnet_drops), (1, 2));
         assert_eq!((minute.link_drops, minute.link_bytes), (4, Some(30)));
+        assert_eq!(minute.link_sent, Some(40));
         assert!(minute.link_changed);
     }
 
@@ -1173,6 +1190,8 @@ mod tests {
         for bad in [
             "1020\tsys\t8020\t1.5",
             "1020\tsys\t8020\t1.5\t0.10\t-\t0.00\t0\t0\t1\t1\t0\t9\tone\n",
+            "1020\tsys\t8020\t1.5\t0.10\t-\t0.00\t0\t0\t1\t1\t0\t9\tx\t0\n",
+            "1020\tsys\t8020\t1.5\t0.10\t-\t0.00\t0\t0\t1\t1\t0\t9\t5\t5\t0\n",
             "1020\tsock\t70000\t0\t0\t7\t9\t40\t1\n",
             "1020\tprobe\tnear\t-7\t20\n",
             "1020\tprobe\tmiddle\t7\t20\n",

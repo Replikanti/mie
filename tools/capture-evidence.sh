@@ -27,8 +27,8 @@
 #          (`some avg10`), TCP drops (TCPBacklogDrop + TCPRcvQDrop +
 #          RcvPruned), softnet drops, uplink number (grows when the uplink
 #          becomes another interface), uplink up (1, 0), uplink drops
-#          (rx_dropped + rx_missed_errors), uplink received bytes, and the
-#          number of `sock` lines of this tick
+#          (rx_dropped + rx_missed_errors), uplink received bytes, uplink
+#          sent bytes, and the number of `sock` lines of this tick
 #
 # and besides:
 #
@@ -266,7 +266,7 @@ link_shown=
 # The interface that carries the near target. Its name stays in here.
 uplink() {
   local route device state line dropped missed dir
-  link_type=none link_up=- link_drops=- link_bytes=-
+  link_type=none link_up=- link_drops=- link_bytes=- link_sent=-
   if route=$(ip -o route get "$near" 2>&1); then
     [[ $route =~ [[:space:]]dev[[:space:]]+([^[:space:]]+) ]] || return
     device=${BASH_REMATCH[1]}
@@ -293,6 +293,8 @@ uplink() {
         read -r link_bytes <"$dir/statistics/rx_bytes"
     } || return
     link_drops=$((dropped + missed))
+    # Only printed, so a tick is complete without it.
+    read -r link_sent <"$dir/statistics/tx_bytes" || link_sent=-
     # A mobile or a tunnel interface reports no state of its own.
     if [[ $state == up || $state == unknown ]]; then link_up=1; else link_up=0; fi
   elif [[ $route == *unreachable* || $route == *"No route"* ]]; then
@@ -314,7 +316,8 @@ system() {
     emit "$at" link "$link_number" "$link_type" "$link_up"
   fi
   emit "$at" sys "$uptime" "$load" "$cpu" "$io" "$memory" "$drops" "$softnet" \
-    "$link_number" "$link_up" "$link_drops" "$link_bytes" "$socks"
+    "$link_number" "$link_up" "$link_drops" "$link_bytes" \
+    "$link_sent" "$socks"
 }
 
 # A descriptor nothing ever arrives on: `read -t` on it sleeps without a

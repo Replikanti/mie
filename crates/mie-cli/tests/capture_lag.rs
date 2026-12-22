@@ -848,8 +848,9 @@ struct Second {
     /// Packets the sockets of the host dropped, and its uplink.
     drops: u64,
     link_drops: u64,
-    /// Bytes the uplink received, for whomever.
+    /// Bytes the uplink received and sent, for whomever.
     link_bytes: u64,
+    link_sent: u64,
     /// How many of the five pings to each target were lost, and the round
     /// trip of the others.
     near_lost: i64,
@@ -870,7 +871,8 @@ fn evidence(change: impl FnMut(i64, i64, &mut Second)) -> String {
 fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> String {
     let mut text = format!("#mie-evidence 1\n{T0}\tprobe\tnear\tstart\n{T0}\tprobe\tfar\tstart\n");
     let mut totals: BTreeMap<u16, u64> = BTreeMap::new();
-    let (mut drops, mut link_drops, mut link_bytes, mut sequence) = (5, 0, 0, 0);
+    let (mut drops, mut link_drops, mut sequence) = (5, 0, 0);
+    let (mut link_bytes, mut link_sent) = (0, 0);
     for second in 0..minutes * 60 {
         let mut seen = Second {
             port: PORT,
@@ -881,6 +883,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
             drops: 0,
             link_drops: 0,
             link_bytes: 40_000,
+            link_sent: 20_000,
             near_lost: 0,
             far_lost: 0,
             near_rtt_ms: 20,
@@ -894,6 +897,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
         drops += seen.drops;
         link_drops += seen.link_drops;
         link_bytes += seen.link_bytes;
+        link_sent += seen.link_sent;
         for (port, out_of_order) in &seen.others {
             let total = totals.entry(*port).or_default();
             *total += out_of_order;
@@ -910,7 +914,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
         if seen.ticked {
             text += &format!(
                 "{at}\tthr\tmie-depth\t{}\t1\n{at}\tlink\t1\tmobile\t1\n\
-                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t{drops}\t0\t1\t1\t{link_drops}\t{link_bytes}\t{}\n",
+                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t{drops}\t0\t1\t1\t{link_drops}\t{link_bytes}\t{link_sent}\t{}\n",
                 second * 1_000_000,
                 second * 1_000 + 9_000,
                 seen.others.len()
@@ -1848,20 +1852,45 @@ fn a_clean_far_target_speaks_against_the_uplink() {
     assert_eq!(queue, network);
 }
 
-/// What the host itself loads down the uplink shows beside the stall.
+/// What the host itself sends and receives shows beside the stall. A file
+/// from before the sent bytes were sampled still reads, and nothing else
+/// changes.
 #[test]
 fn the_uplinks_bytes_are_printed_per_minute() {
-    let report = Fixture::stalled("lag-uplink-bytes").report(&evidence(|minute, _, seen| {
+    let fixture = Fixture::stalled("lag-uplink-bytes");
+    let text = evidence(|minute, _, seen| {
         if stalls(minute) {
-            seen.link_bytes = 5_000_000;
+            (seen.link_bytes, seen.link_sent) = (5_000_000, 2_000_000);
         }
-    }));
-    let bytes: Vec<String> = rows(&report, "EVIDENCE")
-        .iter()
-        .map(|row| {
-            let bytes = row.get("uplink_received_bytes");
-            bytes.cloned().unwrap_or_default()
+    });
+    let report = fixture.report(&text);
+    let minutes = rows(&report, "EVIDENCE");
+    let bytes = |minute: usize| {
+        let columns = ["uplink_received_bytes", "uplink_sent_bytes"];
+        columns.map(|column| minutes[minute][column].as_str())
+    };
+    assert_eq!(bytes(3), ["2400000", "1200000"]);
+    assert_eq!(bytes(4), ["300000000", "120000000"]);
+    assert_eq!(bytes(5), ["300000000", "120000000"]);
+
+    let before: String = text
+        .split_inclusive('\n')
+        .map(|line| {
+            let mut fields: Vec<&str> = line.split('\t').collect();
+            if fields.get(1) == Some(&"sys") {
+                fields.remove(13);
+            }
+            fields.join("\t")
         })
         .collect();
-    assert_eq!(bytes[3..6], ["2400000", "300000000", "300000000"]);
+    assert_ne!(before, text);
+    let old = fixture.report(&before);
+    let mut expected = minutes.clone();
+    for row in &mut expected {
+        row.insert("uplink_sent_bytes".to_owned(), "-".to_owned());
+    }
+    assert_eq!(rows(&old, "EVIDENCE"), expected);
+    for kind in ["CLASS", "COVERAGE"] {
+        assert_eq!(rows(&old, kind), rows(&report, kind));
+    }
 }

@@ -445,8 +445,9 @@ network class without a place does not answer it.
   to 8 sessions, applies only while no episode has been classified.
 
 **A local place is not yet a verdict on the uplink.** When the host itself
-filled the uplink in the stalled minutes, with a download or an update, class
-and place are true, and they do not show that #106 needs another uplink. So
-`uplink_received_bytes` of the episode's `EVIDENCE` rows is looked at before
-that conclusion, against the minutes around it. It has no threshold and
-changes no class. An upload does not show in it.
+filled the uplink in the stalled minutes, with a download, an update or an
+upload, class and place are true, and they do not show that #106 needs
+another uplink. So `uplink_received_bytes` and `uplink_sent_bytes` of the
+episode's `EVIDENCE` rows are looked at before that conclusion, against the
+minutes around it. They have no threshold and change no class. A file
+without the sent bytes still reads and shows `-` there.
