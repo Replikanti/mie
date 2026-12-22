@@ -126,6 +126,13 @@ fn segments(
     arrivals
 }
 
+/// The connection that is up: its port, its end, and its segments.
+struct Connection {
+    port: usize,
+    to: f64,
+    arrivals: Vec<(f64, bool)>,
+}
+
 /// The verdict on one episode of `minutes` stalled minutes.
 fn episode(session: &Session, minutes: usize, burst: f64, seed: u64) -> super::classify::Verdict {
     let (_, stalled, other, rate, _) = *session;
@@ -166,22 +173,25 @@ fn episode(session: &Session, minutes: usize, burst: f64, seed: u64) -> super::c
 
     let mut text = "#mie-evidence 1\n".to_owned();
     let mut spans = spans.into_iter().enumerate().peekable();
-    let mut open: Option<(usize, f64, Vec<(f64, bool)>)> = None;
+    let mut open: Option<Connection> = None;
     for second in 0..(BEFORE + minutes) * 60 {
         let at = second * 1_000 + 20;
         let now = at as f64;
         while let Some((number, span)) = spans.next_if(|(_, (from, _))| from.ceil() <= now) {
-            open = Some((number, span.1, segments(&mut random, lost, rate, span)));
+            open = Some(Connection {
+                port: port(number),
+                to: span.1,
+                arrivals: segments(&mut random, lost, rate, span),
+            });
         }
         if random.happens(0.02) {
             continue;
         }
-        let up = open.as_ref().filter(|(_, to, _)| to.ceil() > now);
-        if let Some((number, _, arrivals)) = up {
+        let up = open.as_ref().filter(|open| open.to.ceil() > now);
+        if let Some(Connection { port, arrivals, .. }) = up {
             let seen = arrivals.partition_point(|(at, _)| *at <= now);
             let out_of_order = arrivals[..seen].iter().filter(|(_, late)| *late).count();
             let bytes = seen * 1_400;
-            let port = port(*number);
             writeln!(
                 text,
                 "{at}\tsock\t{port}\t0\t{out_of_order}\t{seen}\t{bytes}\t40\t240000"
