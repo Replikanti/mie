@@ -104,7 +104,10 @@ cargo run --release -p mie-cli -- capture-report \
 ```
 
 `mie capture-lag`, with the same options, prints the receive lag of the
-window per minute and stream and lists its delivery stalls (#236).
+window per minute and stream and lists its delivery stalls (#236). To learn
+where a stall came from (host, network or exchange, ADR-069), run
+`tools/capture-evidence.sh --pid <pid of mie ingest> --out <new file>`
+beside the capture and pass the file with `--evidence`.
 
 With a `[history]` section (ADR-052), a run that starts at or after the
 cutover warm-starts its engine from the history chain through its

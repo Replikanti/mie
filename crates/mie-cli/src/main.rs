@@ -49,7 +49,7 @@ USAGE:
         totals, and per-stream LateEvent fraction (default limit 0: any
         late event fails). Prints PASS or FAIL; exits 0 on PASS, 1 on FAIL.
 
-    mie capture-lag --config <path> --from <ms> --to <ms>
+    mie capture-lag --config <path> --from <ms> --to <ms> [--evidence <file>]...
         Print the receive lag (host receive time minus the exchange's push
         time E) of the messages received in [from, to) (UTC epoch ms) as
         TSV, one LAG row per minute and WebSocket stream: messages, p50,
@@ -63,6 +63,14 @@ USAGE:
         last seal pass prints n unknown when it has no record, and is never
         stalled.
         The streams are those each run journaled, not the configuration's.
+        Every EPISODE of two stalled minutes or more also gets a CLASS row:
+        host, network (with the place on it), exchange or undetermined, and
+        why (ADR-069). It needs --evidence, once per file that
+        tools/capture-evidence.sh wrote beside the runs of the window;
+        without the evidence, or where it is incomplete or contradicts
+        itself, the class is undetermined. With files, EVIDENCE rows give
+        what was sampled per minute, and one COVERAGE row the minutes that
+        have both depth records and complete evidence.
         Reads only, and prints no path. Exits 0; 1, with a FAIL: <reason>
         line, when no capture run was up in the window, a run captured no
         depth or has no record in the window, or a record's run is not in
@@ -642,7 +650,8 @@ fn dispatch(args: &[String]) -> Result<ExitCode, String> {
             })
         }
         Some("capture-lag") => {
-            let options = Options::parse(&args[1..], &["--config", "--from", "--to"], &[])?;
+            let (evidence, args) = take_repeated(&args[1..], "--evidence")?;
+            let options = Options::parse(&args, &["--config", "--from", "--to"], &[])?;
             let config =
                 IngestConfig::load(&options.path("--config")?).map_err(|e| e.to_string())?;
             let (from, to) = (options.millis("--from")?, options.millis("--to")?);
@@ -650,7 +659,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode, String> {
                 return Err(format!("--from {from} must be below --to {to}"));
             }
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-            Ok(exit(lag::run(&config, from, to, &mut out)?))
+            Ok(exit(lag::run(&config, from, to, &evidence, &mut out)?))
         }
         Some("archive-import") => {
             let options = Options::parse(
@@ -1312,6 +1321,22 @@ fn run_ingest(config: &IngestConfig) -> Result<ExitCode, String> {
     Ok(ExitCode::from(
         u8::try_from(outcome.exit_code()).unwrap_or(1),
     ))
+}
+
+/// Takes every `flag <path>` pair out of `args`: the paths in order, and the
+/// other arguments.
+fn take_repeated(args: &[String], flag: &str) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    let (mut paths, mut others) = (Vec::new(), Vec::new());
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == flag {
+            let value = rest.next().ok_or_else(|| format!("{flag} needs a value"))?;
+            paths.push(PathBuf::from(value));
+        } else {
+            others.push(arg.clone());
+        }
+    }
+    Ok((paths, others))
 }
 
 /// `--flag value` pairs and valueless `--switch`es, each at most once.

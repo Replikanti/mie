@@ -81,6 +81,7 @@ impl WsTask {
             let connected = CaptureEvent::Connected {
                 stream: self.stream,
                 session_id: session_id.clone(),
+                local_port: connection.local_port(),
             };
             if !self.event(connected) {
                 connection.close();

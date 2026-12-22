@@ -11,7 +11,7 @@
 //! | `warm_ready` | ingest | `ready_after_ms`: wall time from `run_start` until the warm engine has applied the queue (ADR-052 D6, D12) |
 //! | `chain_restart` | ingest | `time` (ms): an uncrossable hole restarted the warm engine in the run's live part (ADR-052 D4); written and synced when the restart happens |
 //! | `recovery` | ingest | parts rolled forward and discarded by the store |
-//! | `connected`, `connect_failed`, `disconnected`, `planned_rotation`, `backoff` | capture | connection lifecycle per stream |
+//! | `connected`, `connect_failed`, `disconnected`, `planned_rotation`, `backoff` | capture | connection lifecycle per stream; `connected` carries `local_port`, the local TCP port of the socket or null (ADR-069): informational, only `capture-lag --evidence` reads it |
 //! | `oi_poll` | capture | request/response time (ns), status, whether persisted |
 //! | `depth_snapshot_fetch` | capture | `trigger` (sync, checkpoint), request/response time (ns), status, whether persisted |
 //! | `book` | capture | an order-book sync change: `event` = desync, sync, snapshot_rejected, checkpoint_emitted, checkpoint_skipped; its cause, reason or id; the `receive_seq` of the record that caused it |
@@ -1963,9 +1963,17 @@ impl CaptureObserver for JournalObserver {
 /// The journal line type and fields of a capture event.
 fn describe(event: &CaptureEvent) -> (&'static str, Value) {
     match event {
-        CaptureEvent::Connected { stream, session_id } => (
+        CaptureEvent::Connected {
+            stream,
+            session_id,
+            local_port,
+        } => (
             "connected",
-            json!({"stream": stream.raw_name(), "session_id": session_id}),
+            json!({
+                "stream": stream.raw_name(),
+                "session_id": session_id,
+                "local_port": local_port,
+            }),
         ),
         CaptureEvent::ConnectFailed { stream, error } => (
             "connect_failed",

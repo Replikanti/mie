@@ -272,6 +272,8 @@ pub enum CaptureEvent {
         stream: BinanceStream,
         /// The new session.
         session_id: String,
+        /// The local TCP port of its socket, when known (ADR-069).
+        local_port: Option<u16>,
     },
     /// A connect attempt failed.
     ConnectFailed {

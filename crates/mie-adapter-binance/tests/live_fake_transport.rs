@@ -103,6 +103,8 @@ enum Step {
 enum Connect {
     Fail,
     Open(Vec<Step>),
+    /// Open on this local port.
+    OpenOn(u16, Vec<Step>),
 }
 
 #[derive(Default)]
@@ -160,24 +162,28 @@ impl WsConnector for FakeConnector {
             .unwrap()
             .get_mut(&path)
             .and_then(VecDeque::pop_front);
-        match next {
-            Some(Connect::Open(steps)) => Ok(Box::new(FakeConnection {
-                path,
-                steps: steps.into(),
-                clock: Arc::clone(&self.clock),
-                shutdown: Arc::clone(&self.shutdown),
-                log: Arc::clone(&self.log),
-                sink: self.sink.lock().unwrap().clone(),
-                observed: self.observed.lock().unwrap().clone(),
-            })),
-            Some(Connect::Fail) => Err("scripted connect failure".to_owned()),
-            None => Err("script exhausted".to_owned()),
-        }
+        let (port, steps) = match next {
+            Some(Connect::Open(steps)) => (None, steps),
+            Some(Connect::OpenOn(port, steps)) => (Some(port), steps),
+            Some(Connect::Fail) => return Err("scripted connect failure".to_owned()),
+            None => return Err("script exhausted".to_owned()),
+        };
+        Ok(Box::new(FakeConnection {
+            path,
+            port,
+            steps: steps.into(),
+            clock: Arc::clone(&self.clock),
+            shutdown: Arc::clone(&self.shutdown),
+            log: Arc::clone(&self.log),
+            sink: self.sink.lock().unwrap().clone(),
+            observed: self.observed.lock().unwrap().clone(),
+        }))
     }
 }
 
 struct FakeConnection {
     path: String,
+    port: Option<u16>,
     steps: VecDeque<Step>,
     clock: Arc<FakeClock>,
     shutdown: Arc<AtomicBool>,
@@ -252,6 +258,10 @@ impl WsConnection for FakeConnection {
                 ReadOutcome::Control
             }
         }
+    }
+
+    fn local_port(&mut self) -> Option<u16> {
+        self.port
     }
 
     fn ping(&mut self) -> Result<(), String> {
@@ -717,18 +727,61 @@ fn planned_rotation_happens_at_max_age_plus_stagger() {
         [
             CaptureEvent::Connected {
                 stream: BinanceStream::MarkPrice,
-                session_id: "20261006T000000Z/markPrice/1".to_owned()
+                session_id: "20261006T000000Z/markPrice/1".to_owned(),
+                local_port: None,
             },
             CaptureEvent::PlannedRotation {
                 stream: BinanceStream::MarkPrice,
-                session_id: "20261006T000000Z/markPrice/1".to_owned()
+                session_id: "20261006T000000Z/markPrice/1".to_owned(),
             },
             CaptureEvent::Connected {
                 stream: BinanceStream::MarkPrice,
-                session_id: "20261006T000000Z/markPrice/2".to_owned()
+                session_id: "20261006T000000Z/markPrice/2".to_owned(),
+                local_port: None,
             },
         ]
     );
+}
+
+/// The port of every connection reaches the observer: it joins the socket
+/// samples of `tools/capture-evidence.sh` with the stream (ADR-069).
+#[test]
+fn a_connection_reports_its_local_port() {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let clock = FakeClock::new(D0, "mie-aggTrade");
+    let connector = FakeConnector::new(
+        vec![(
+            "btcusdt@aggTrade",
+            vec![
+                Connect::OpenOn(
+                    50_001,
+                    vec![Step::Frame(agg(1, D0 + 1)), Step::Close("bye")],
+                ),
+                // A connection that cannot tell its port.
+                Connect::Open(vec![Step::Frame(agg(2, D0 + 2)), Step::Shutdown]),
+            ],
+        )],
+        &clock,
+        &shutdown,
+    );
+    let http = no_http(&clock, &shutdown);
+    let out = run(
+        config(&[BinanceStream::AggTrade]),
+        connector,
+        http,
+        clock,
+        shutdown,
+        None,
+    );
+    let ports: Vec<_> = out
+        .observed
+        .iter()
+        .filter_map(|e| match e {
+            CaptureEvent::Connected { local_port, .. } => Some(*local_port),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ports, [Some(50_001), None]);
 }
 
 #[test]

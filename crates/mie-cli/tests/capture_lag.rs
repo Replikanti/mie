@@ -1,4 +1,5 @@
-//! `mie capture-lag` over captures written directly (#236).
+//! `mie capture-lag` over captures written directly (#236), and over evidence
+//! files as `tools/capture-evidence.sh` writes them (ADR-069).
 
 mod common;
 
@@ -9,6 +10,7 @@ use mie_cli::config::IngestConfig;
 use mie_cli::lag;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 const MIN: i64 = 60_000;
 /// The start of the fixtures' run and window.
@@ -84,8 +86,12 @@ fn write(config: &IngestConfig, mut records: Vec<(i64, RawLine)>, journal: &[Val
 }
 
 fn capture_lag(config: &IngestConfig, from: i64, to: i64) -> (bool, String) {
+    with_evidence(config, from, to, &[])
+}
+
+fn with_evidence(config: &IngestConfig, from: i64, to: i64, files: &[PathBuf]) -> (bool, String) {
     let mut out = Vec::new();
-    let pass = lag::run(config, from, to, &mut out).expect("the report runs");
+    let pass = lag::run(config, from, to, files, &mut out).expect("the report runs");
     (pass, String::from_utf8(out).unwrap())
 }
 
@@ -766,4 +772,532 @@ fn records_of_an_unknown_run_alone_still_print_the_series() {
         "{text}"
     );
     assert!(!text.contains("no capture run"), "{text}");
+}
+
+// ---------------------------------------------------------------------------
+// Evidence and classes (ADR-069).
+
+const PORT: u16 = 50_001;
+/// The fixtures' run: ten minutes, minutes 4 to 7 stalled.
+const MINUTES: i64 = 10;
+const STALLED: std::ops::Range<i64> = 4..8;
+
+/// Depth ten times and `markPrice` once a second; depth 2 s late in the
+/// stalled minutes.
+fn stalled_capture() -> Vec<(i64, RawLine)> {
+    let mut records = Vec::new();
+    for second in 0..MINUTES * 60 {
+        let at = T0 + second * 1_000;
+        let lag = if STALLED.contains(&(second / 60)) {
+            2_000
+        } else {
+            100
+        };
+        for i in 0..10 {
+            records.push(message(RUN, "depth", at + i * 100 + 50, lag));
+        }
+        records.push(message(RUN, "markPrice", at + 500, 120));
+    }
+    records
+}
+
+fn connected(at_ms: i64, stream: &str, port: Value) -> Value {
+    json!({"type": "connected", "run_id": RUN, "at_ms": at_ms, "stream": stream,
+        "session_id": format!("{RUN}/{stream}/1"), "local_port": port})
+}
+
+fn stalled_journal() -> Vec<Value> {
+    vec![
+        start(RUN, T0, &["markPrice", "depth"]),
+        connected(T0 + 1, "depth", json!(PORT)),
+        connected(T0 + 1, "markPrice", json!(PORT + 1)),
+        end(RUN, T0 + MINUTES * MIN),
+    ]
+}
+
+/// What the script saw in one second. The counters are of that second.
+struct Second {
+    /// The depth socket, and other sockets by port with their out-of-order
+    /// segments.
+    port: u16,
+    recvq: u64,
+    out_of_order: u64,
+    others: Vec<(u16, u64)>,
+    near_lost: bool,
+    ticked: bool,
+}
+
+/// The evidence file of the fixtures' run, each second changed by `change`,
+/// which gets the minute and the second.
+fn evidence(change: impl Fn(i64, i64, &mut Second)) -> String {
+    let mut text = format!("#mie-evidence 1\n{T0}\tprobe\tnear\tstart\n{T0}\tprobe\tfar\tstart\n");
+    let mut totals: BTreeMap<u16, u64> = BTreeMap::new();
+    for second in 0..MINUTES * 60 {
+        let mut seen = Second {
+            port: PORT,
+            recvq: 0,
+            out_of_order: 0,
+            others: vec![(PORT + 1, 0)],
+            near_lost: false,
+            ticked: true,
+        };
+        change(second / 60, second % 60, &mut seen);
+        let at = T0 + second * 1_000 + 20;
+        seen.others.push((seen.port, seen.out_of_order));
+        for (port, out_of_order) in &seen.others {
+            let total = totals.entry(*port).or_default();
+            *total += out_of_order;
+            let recvq = if *port == seen.port { seen.recvq } else { 0 };
+            let segments = 30 * (second + 1);
+            if seen.ticked {
+                text += &format!(
+                    "{at}\tsock\t{port}\t{recvq}\t{total}\t{segments}\t{}\t40\t240000\n",
+                    segments * 1_000
+                );
+            }
+        }
+        if seen.ticked {
+            text += &format!(
+                "{at}\tthr\tmie-depth\t{}\t1\n{at}\tlink\t1\tmobile\t1\n\
+                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t5\t0\t1\t1\t0\t9\t{}\n",
+                second * 1_000_000,
+                second * 1_000 + 9_000,
+                seen.others.len()
+            );
+        }
+        for i in 0..5 {
+            let (sequence, sent_at) = (second * 5 + i + 1, T0 + second * 1_000 + i * 200);
+            if !seen.near_lost {
+                text += &format!("{}\tprobe\tnear\t{sequence}\t20000\n", sent_at + 20);
+            }
+            text += &format!("{}\tprobe\tfar\t{sequence}\t240000\n", sent_at + 240);
+        }
+    }
+    text
+}
+
+/// Nothing but the stall itself: the exchange.
+fn quiet(_: i64, _: i64, _: &mut Second) {}
+
+struct Fixture {
+    dir: TempDir,
+    config: IngestConfig,
+}
+
+impl Fixture {
+    fn new(tag: &str, records: Vec<(i64, RawLine)>, journal: &[Value]) -> Self {
+        let dir = TempDir::new(tag);
+        let config = config(dir.path());
+        write(&config, records, journal);
+        Self { dir, config }
+    }
+
+    fn stalled(tag: &str) -> Self {
+        Self::new(tag, stalled_capture(), &stalled_journal())
+    }
+
+    fn file(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// The report with one evidence file.
+    fn report(&self, text: &str) -> String {
+        let file = self.file("evidence.tsv", text);
+        let (pass, out) = with_evidence(&self.config, T0, T0 + MINUTES * MIN, &[file]);
+        assert!(pass, "{out}");
+        out
+    }
+
+    /// The class row of its one episode.
+    fn class(&self, text: &str) -> BTreeMap<String, String> {
+        only_class(&self.report(text))
+    }
+}
+
+fn only_class(report: &str) -> BTreeMap<String, String> {
+    let mut rows = rows(report, "CLASS");
+    assert_eq!(rows.len(), 1, "{report}");
+    rows.remove(0)
+}
+
+#[test]
+fn a_stall_is_classified_from_its_evidence() {
+    let fixture = Fixture::stalled("lag-class");
+    let inside = |minute: i64| STALLED.contains(&minute);
+
+    let host = fixture.report(&evidence(|minute, _, seen| {
+        seen.recvq = if inside(minute) { 97_312 } else { 0 };
+    }));
+    let class = only_class(&host);
+    let minute_4 = (T0 + 4 * MIN).to_string();
+    assert_eq!(
+        pick(&class, &["first_minute_ms", "class", "place"]),
+        [minute_4.as_str(), "host", "-"]
+    );
+    assert!(class["reasons"].contains("97312 bytes unread"), "{class:?}");
+
+    // Six of 30 segments out of order, and one second in 20 of the near
+    // pings lost.
+    let network = evidence(|minute, second, seen| {
+        seen.out_of_order = if inside(minute) { 6 } else { 0 };
+        seen.near_lost = inside(minute) && second % 20 == 0;
+    });
+    let network = fixture.report(&network);
+    assert_eq!(
+        pick(&only_class(&network), &["class", "place"]),
+        ["network", "local-uplink-or-operator"]
+    );
+    let minute = rows(&network, "EVIDENCE")
+        .into_iter()
+        .find(|row| row["minute_ms"] == minute_4)
+        .unwrap();
+    assert_eq!(
+        pick(
+            &minute,
+            &[
+                "seconds",
+                "depth_seconds",
+                "segments",
+                "out_of_order",
+                "out_of_order_pct",
+                "near_sent",
+                "near_lost",
+                "near_rtt_p50_ms",
+                "far_lost",
+                "far_rtt_p50_ms",
+                "uplink",
+                "clock_moved_ms",
+                "depth_run_delay_ms",
+                "pause_ms",
+            ]
+        ),
+        [
+            "60", "60", "1800", "360", "20.00", "300", "15", "20", "0", "240", "mobile", "0", "60",
+            "-"
+        ]
+    );
+
+    let exchange = fixture.report(&evidence(quiet));
+    assert_eq!(
+        pick(&only_class(&exchange), &["class", "place"]),
+        ["exchange", "-"],
+        "{exchange}"
+    );
+    let coverage = rows(&exchange, "COVERAGE");
+    assert_eq!(
+        pick(
+            &coverage[0],
+            &[
+                "evidence_files",
+                "skipped_lines",
+                "minutes",
+                "depth_and_evidence_minutes",
+                "usual_minutes"
+            ]
+        ),
+        ["1", "0", "10", "10", "6"]
+    );
+
+    // The evidence changes nothing of the series, and no path is printed.
+    let (_, bare) = capture_lag(&fixture.config, T0, T0 + MINUTES * MIN);
+    let series = |text: &str| -> Vec<String> {
+        let own = ["LAG", "EPISODE", "SESSION"];
+        text.lines()
+            .filter(|line| own.contains(&line.trim_start_matches('#').split('\t').next().unwrap()))
+            .map(str::to_owned)
+            .collect()
+    };
+    for report in [&host, &network, &exchange] {
+        assert_eq!(series(report), series(&bare));
+        assert!(!report.contains(&fixture.dir.path().display().to_string()));
+    }
+    // Without evidence there is no guess.
+    let class = only_class(&bare);
+    assert_eq!(class["class"], "undetermined");
+    assert!(class["reasons"].contains("no evidence"), "{class:?}");
+    assert!(!bare.contains("EVIDENCE"), "{bare}");
+}
+
+#[test]
+fn a_short_stall_has_no_class() {
+    let records = vec![
+        message(RUN, "depth", T0 + 500, 1_500),
+        message(RUN, "depth", T0 + MIN + 500, 100),
+    ];
+    let journal = [start(RUN, T0, &["depth"]), end(RUN, T0 + 2 * MIN)];
+    let fixture = Fixture::new("lag-short", records, &journal);
+    let (_, text) = capture_lag(&fixture.config, T0, T0 + 2 * MIN);
+    assert_eq!(rows(&text, "EPISODE").len(), 1);
+    assert!(rows(&text, "CLASS").is_empty(), "{text}");
+}
+
+#[test]
+fn old_journal_is_undetermined() {
+    let mut journal = stalled_journal();
+    for line in &mut journal {
+        line.as_object_mut().unwrap().remove("local_port");
+    }
+    let fixture = Fixture::new("lag-old", stalled_capture(), &journal);
+    let text = evidence(quiet);
+    let class = fixture.class(&text);
+    assert_eq!(class["class"], "undetermined");
+    assert!(
+        class["reasons"].contains("the journal names no local port"),
+        "{class:?}"
+    );
+    // The series is there as before.
+    let report = fixture.report(&text);
+    assert_eq!(lag_row(&report, "depth", T0 + 4 * MIN)["p99_ms"], "2000");
+}
+
+#[test]
+fn reused_port_maps_by_time() {
+    // Depth moves to another port in minute 5 and `aggTrade` takes the old
+    // one over. What happens on that port is not depth's, before and after.
+    let moved = T0 + 5 * MIN + 30_000;
+    let mut journal = stalled_journal();
+    let mut closed = connected(moved, "depth", Value::Null);
+    closed["type"] = json!("disconnected");
+    journal.insert(3, closed);
+    journal.insert(4, connected(moved, "depth", json!(PORT + 7)));
+    journal.insert(5, connected(moved + 5_000, "aggTrade", json!(PORT)));
+    let fixture = Fixture::new("lag-reused", stalled_capture(), &journal);
+    let after = |minute: i64, second: i64| minute * 60 + second >= 5 * 60 + 30;
+    let on_old_port = evidence(|minute, second, seen| {
+        if after(minute, second) {
+            seen.port = PORT + 7;
+            seen.others = vec![(PORT, 20), (PORT + 1, 0)];
+        } else {
+            seen.others = vec![(PORT + 7, 20), (PORT + 1, 0)];
+        }
+    });
+    assert_eq!(fixture.class(&on_old_port)["class"], "exchange");
+    // The same loss on depth's own port, wherever it is.
+    let on_depth = evidence(|minute, second, seen| {
+        let loss = if STALLED.contains(&minute) { 6 } else { 0 };
+        seen.out_of_order = loss;
+        if after(minute, second) {
+            seen.port = PORT + 7;
+            seen.others = vec![(PORT, 0)];
+        }
+    });
+    assert_eq!(fixture.class(&on_depth)["class"], "network");
+}
+
+/// The exchange is what is left when nothing else shows, so whatever is
+/// missing must not lead there.
+#[test]
+fn missing_evidence_is_never_the_exchange() {
+    let fixture = Fixture::stalled("lag-missing");
+    let whole = evidence(quiet);
+    assert_eq!(fixture.class(&whole)["class"], "exchange");
+    let time = |line: &str| line.split('\t').next().unwrap().parse::<i64>().unwrap_or(0);
+    let without = |gone: &dyn Fn(&str) -> bool| -> String {
+        whole
+            .split_inclusive('\n')
+            .filter(|line| line.starts_with('#') || !gone(line))
+            .collect()
+    };
+    let depth_socket = format!("\tsock\t{PORT}\t");
+    let in_minute = |line: &str, minute: i64| (time(line) - T0).div_euclid(MIN) == minute;
+    let mut files: Vec<(String, String)> = vec![
+        (
+            "no socket lines".into(),
+            without(&|l| l.contains("\tsock\t")),
+        ),
+        (
+            "no depth socket".into(),
+            without(&|l| l.contains(&depth_socket)),
+        ),
+        ("no sys lines".into(), without(&|l| l.contains("\tsys\t"))),
+        (
+            "no near target".into(),
+            without(&|l| l.contains("\tnear\t")),
+        ),
+        ("no far target".into(), without(&|l| l.contains("\tfar\t"))),
+        (
+            "the far target never answers".into(),
+            without(&|l| l.contains("\tfar\t") && !l.contains("start")),
+        ),
+        (
+            "started in the stall".into(),
+            without(&|l| time(l) < T0 + 4 * MIN + 10_000),
+        ),
+        ("only the header".into(), "#mie-evidence 1\n".into()),
+        (
+            "counters `ss` does not know".into(),
+            whole.replace("\t0\t", "\t-\t"),
+        ),
+        (
+            "out-of-order counter not known".into(),
+            whole
+                .split_inclusive('\n')
+                .map(|line| {
+                    let mut fields: Vec<&str> = line.split('\t').collect();
+                    if fields.get(1) == Some(&"sock") {
+                        fields[4] = "-";
+                    }
+                    fields.join("\t")
+                })
+                .collect(),
+        ),
+    ];
+    for minute in 3..8 {
+        for kind in ["\tsys\t", "\tsock\t", "\tnear\t", "\tfar\t", "\t"] {
+            files.push((
+                format!("no {kind:?} in minute {minute}"),
+                without(&|l| in_minute(l, minute) && l.contains(kind)),
+            ));
+        }
+        let end = whole
+            .find(&format!("{}\tsys", T0 + minute * MIN + 30_020))
+            .unwrap();
+        files.push((
+            format!("ended in minute {minute}"),
+            whole[..end + 9].to_owned(),
+        ));
+    }
+    for (what, text) in &files {
+        let class = fixture.class(text);
+        assert_ne!(class["class"], "exchange", "{what}: {class:?}");
+        assert!(!class["reasons"].is_empty());
+    }
+
+    // The journal or the store lacks something, the evidence nothing.
+    let judged = |tag: &str, records: Vec<(i64, RawLine)>, journal: &[Value]| {
+        Fixture::new(tag, records, journal).class(&whole)["class"].clone()
+    };
+    let mut journal = stalled_journal();
+    journal[1]["local_port"] = Value::Null;
+    assert_eq!(
+        judged("lag-null", stalled_capture(), &journal),
+        "undetermined"
+    );
+    journal[1]["local_port"] = json!(PORT + 9);
+    assert_eq!(
+        judged("lag-other", stalled_capture(), &journal),
+        "undetermined"
+    );
+    journal.remove(1);
+    assert_eq!(
+        judged("lag-lost", stalled_capture(), &journal),
+        "undetermined"
+    );
+    // `markPrice` was not captured, or stopped with depth.
+    let mut records = stalled_capture();
+    records.retain(|(_, line)| line.stream == "depth");
+    assert_eq!(
+        judged("lag-no-mark", records, &stalled_journal()),
+        "undetermined"
+    );
+    let mut records = stalled_capture();
+    let mark_gap = T0 + 5 * MIN..T0 + 5 * MIN + 20_000;
+    records.retain(|(at, line)| line.stream == "depth" || !mark_gap.contains(at));
+    assert_eq!(
+        judged("lag-mark-gap", records, &stalled_journal()),
+        "undetermined"
+    );
+    // Nothing on the depth connection for eight seconds of each stalled
+    // minute, and then all of it at once, as after a blackout of this one
+    // connection. The other connection and the pings show nothing.
+    let mut records = stalled_capture();
+    for (at, line) in &mut records {
+        let (minute, ms) = ((*at - T0).div_euclid(MIN), (*at - T0).rem_euclid(MIN));
+        let silent = STALLED.contains(&minute) && (20_000..28_000).contains(&ms);
+        if silent && line.stream == "depth" {
+            *at += 28_000 - ms;
+        }
+    }
+    let held = judged("lag-held", records, &stalled_journal());
+    assert_eq!(held, "undetermined");
+    // A minute without any depth message although segments arrived.
+    let mut records = stalled_capture();
+    let silent = T0 + 5 * MIN..T0 + 6 * MIN;
+    records.retain(|(at, line)| line.stream != "depth" || !silent.contains(at));
+    assert_eq!(
+        judged("lag-silent", records, &stalled_journal()),
+        "undetermined"
+    );
+}
+
+#[test]
+fn unknown_minutes_are_no_evidence() {
+    // Killed: the last seal pass came at the end of minute 5, so what the
+    // store holds of minutes 6 and 7 may be a part, and 8 and 9 are unknown.
+    let mut journal = stalled_journal();
+    journal.pop();
+    journal.push(sealed(RUN, T0 + 6 * MIN - 1));
+    journal.push(stats(RUN, T0 + MINUTES * MIN - 1));
+    let mut records = stalled_capture();
+    records.retain(|(at, _)| *at < T0 + 8 * MIN);
+    let fixture = Fixture::new("lag-unknown-evidence", records, &journal);
+    // Signals of a host stall in every minute, unknown ones included.
+    let report = fixture.report(&evidence(|minute, _, seen| {
+        seen.recvq = if minute >= 4 { 97_312 } else { 0 };
+    }));
+    let class = only_class(&report);
+    assert_eq!(class["class"], "undetermined", "{class:?}");
+    // Minutes 0 to 3 are the usual ones: 8 and 9 have evidence, but nobody
+    // knows whether they stalled.
+    let coverage = rows(&report, "COVERAGE");
+    assert_eq!(
+        pick(
+            &coverage[0],
+            &["minutes", "depth_and_evidence_minutes", "usual_minutes"]
+        ),
+        ["10", "6", "4"]
+    );
+
+    // Unknown minutes alone are no episode, whatever the evidence says.
+    let mut records = stalled_capture();
+    records.retain(|(at, _)| *at < T0 + 4 * MIN);
+    journal[3] = sealed(RUN, T0 + 4 * MIN);
+    let fixture = Fixture::new("lag-unknown-only", records, &journal);
+    let report = fixture.report(&evidence(|_, _, seen| seen.recvq = 97_312));
+    assert!(rows(&report, "CLASS").is_empty(), "{report}");
+    assert_eq!(session(&report)["unknown"], "6");
+}
+
+#[test]
+fn a_restart_has_one_evidence_file_per_run() {
+    // The second half of the run's evidence comes from a new script.
+    let fixture = Fixture::stalled("lag-two-files");
+    let whole = evidence(quiet);
+    let cut = whole.find(&format!("{}\tsock", T0 + 5 * MIN + 20)).unwrap();
+    let cut_at = T0 + 5 * MIN;
+    let first = fixture.file("a.tsv", &whole[..cut]);
+    let second = format!(
+        "#mie-evidence 1\n{cut_at}\tprobe\tnear\tstart\n{cut_at}\tprobe\tfar\tstart\n{}",
+        &whole[cut..]
+    );
+    // A new ping counts from 1.
+    let second: String = second
+        .split_inclusive('\n')
+        .map(|line| {
+            let mut fields: Vec<String> = line.split('\t').map(str::to_owned).collect();
+            if fields.len() == 5 && fields[1] == "probe" {
+                fields[3] = (fields[3].parse::<i64>().unwrap() - 1_500).to_string();
+            }
+            fields.join("\t")
+        })
+        .collect();
+    let second = fixture.file("b.tsv", &second);
+    let (from, to) = (T0, T0 + MINUTES * MIN);
+    let files = [first.clone(), second];
+    let (_, report) = with_evidence(&fixture.config, from, to, &files);
+    assert_eq!(only_class(&report)["class"], "exchange", "{report}");
+    let (_, half) = with_evidence(&fixture.config, from, to, &files[..1]);
+    assert_eq!(only_class(&half)["class"], "undetermined", "{half}");
+
+    // The same file twice would count everything twice; a file that is no
+    // evidence is refused.
+    let mut out = Vec::new();
+    let mut refused =
+        |files: &[PathBuf]| lag::run(&fixture.config, from, to, files, &mut out).unwrap_err();
+    assert!(refused(&[first.clone(), first.clone()]).contains("same"));
+    let other = fixture.file("c.tsv", "#mie-evidence 2\n");
+    assert!(refused(&[other]).contains("the first line is not"));
+    assert!(refused(&[fixture.dir.path().join("none.tsv")]).contains("none.tsv"));
 }

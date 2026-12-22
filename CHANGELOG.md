@@ -29,6 +29,21 @@ is marked **Breaking:** under `Changed`. Releases are cut as described in
   minutes). And the US sessions covered about 33.5 h, not
   34.9 h. The 2000 ms hold-back is unchanged.
 
+- **Host-side evidence for delivery stalls, and their class (part of #236,
+  ADR-069, proposed).** `tools/capture-evidence.sh --pid <pid> --out <file>`
+  runs beside a `mie ingest` and samples its sockets, its threads, the
+  host's drops and pressure, the uplink's type and state, and two pings,
+  once a second; it needs `ss`, `ping`, `ip`, `getent` and `grep`, and
+  Linux 5.4 or newer. `mie capture-lag --evidence <file>` (repeatable)
+  joins it with the raw store: `EVIDENCE` rows per minute, one `COVERAGE`
+  row, and for every episode a `CLASS` row: `host`, `network` (with the
+  place on it), `exchange` or `undetermined`, with the reasons. Missing,
+  partial or contradicting evidence is always `undetermined`, as is every
+  episode of a run stored before this change. The `LAG`, `EPISODE` and
+  `SESSION` rows are unchanged. The journal's `connected` lines gain
+  `local_port`, the local TCP port of the connection or null; no recompute
+  reads it.
+
 - **A per-line check in the capture journal (part of #224, ADR-066).** Every line `mie ingest` writes ends with one more member,
   `"crc32c":"<8 lowercase hex>"`: the CRC-32C of the line's own
   serialization without it, so a damaged line identifies itself with no

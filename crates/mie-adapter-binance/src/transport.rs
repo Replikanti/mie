@@ -42,6 +42,13 @@ pub trait WsConnection: Send {
     /// A description of the failure when the frame cannot be sent.
     fn ping(&mut self) -> Result<(), String>;
 
+    /// The local TCP port, or `None` when the connection cannot tell. It
+    /// names the connection's socket to a sampler outside the process
+    /// (ADR-069) and nothing else reads it.
+    fn local_port(&mut self) -> Option<u16> {
+        None
+    }
+
     /// Closes the connection, best effort.
     fn close(&mut self);
 }
@@ -315,6 +322,10 @@ impl WsConnection for TungsteniteConnection {
             .map_err(|e| format!("ping: {e}"))
     }
 
+    fn local_port(&mut self) -> Option<u16> {
+        self.tcp().local_addr().ok().map(|addr| addr.port())
+    }
+
     fn close(&mut self) {
         let _ = self.socket.close(None);
         let _ = self.socket.flush();
@@ -476,5 +487,36 @@ impl HttpDownload for UreqDownload {
         let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
         std::io::copy(&mut reader, sink).map_err(|e| format!("GET {url} body: {e}"))?;
         Ok(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// The real connection over loopback, without TLS.
+    #[test]
+    fn a_real_connection_names_the_port_its_peer_sees() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (tcp, peer) = listener.accept().unwrap();
+            let _socket = tungstenite::accept(tcp).unwrap();
+            peer.port()
+        });
+        let connector = TungsteniteConnector {
+            timeouts: NetTimeouts::default(),
+            tls: Arc::new(
+                rustls::ClientConfig::builder_with_provider(ring_provider())
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_root_certificates(rustls::RootCertStore::empty())
+                    .with_no_client_auth(),
+            ),
+        };
+        let mut connection = connector.connect(&url).unwrap();
+        let port = connection.local_port();
+        assert_eq!(port, Some(server.join().unwrap()));
     }
 }
