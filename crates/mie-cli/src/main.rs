@@ -67,7 +67,10 @@ USAGE:
         beside the runs of the window, every EPISODE of two stalled minutes
         or more also gets a CLASS row: host, network (with the place on it),
         exchange or undetermined, and why (ADR-069). Where the evidence is
-        incomplete or contradicts itself it is undetermined. EVIDENCE rows give
+        incomplete or contradicts itself it is undetermined. Network with the
+        place undetermined or not-seen-by-pings does not say whether the
+        uplink is the cause; an episode of three stalled minutes or fewer
+        rarely has the pings for more. EVIDENCE rows give
         what was sampled per minute, and one COVERAGE row the minutes that
         have both depth records and complete evidence.
         Reads only, and prints no path. Exits 0; 1, with a FAIL: <reason>

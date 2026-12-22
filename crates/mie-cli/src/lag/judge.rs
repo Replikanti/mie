@@ -3,7 +3,7 @@
 
 use super::classify::{Stalled, Usual, classify, complete};
 use super::connections::{Connections, Depth};
-use super::evidence::{Evidence, Minute, by_minute, median};
+use super::evidence::{Evidence, Minute, by_minute, dark, median};
 use super::{Cell, MINUTE_MS, Series, episodes, minute_utc, or_dash, percentile, stalled, wide};
 use mie_adapter_binance::BinanceStream;
 use std::collections::BTreeMap;
@@ -48,6 +48,8 @@ pub(super) struct Judged<'a> {
     /// The longest time between two depth messages, by every minute it
     /// touches.
     gaps: BTreeMap<i64, i64>,
+    /// The ticks at which depth was silent and nothing was unread.
+    dark: BTreeMap<i64, u64>,
 }
 
 impl<'a> Judged<'a> {
@@ -75,12 +77,17 @@ impl<'a> Judged<'a> {
             connections,
             sampled: by_minute(files, connections, &arrivals.all, window),
             gaps,
+            dark: dark(files, connections, &depth, window),
         }
     }
 
     fn cell(&self, minute: i64, stream: BinanceStream) -> Option<&Cell> {
         let index = self.series.index_of(stream)?;
         Some(&self.series.minutes.get(&minute)?[index])
+    }
+
+    fn dark(&self, minute: i64) -> u64 {
+        self.dark.get(&minute).copied().unwrap_or(0)
     }
 
     /// The evidence of a minute with what the series knows about it. A
@@ -100,6 +107,7 @@ impl<'a> Judged<'a> {
             depth_messages: depth.n,
             depth_p50_ms: percentile(&depth.lags, 50),
             depth_gap_ms: self.gaps.get(&minute).copied(),
+            dark: self.dark(minute),
             ..self.sampled.get(&minute).cloned().unwrap_or_default()
         }
     }
@@ -183,7 +191,8 @@ impl<'a> Judged<'a> {
              unread\tsegments\tout_of_order\tout_of_order_pct\tdepth_silence_max_ms\tdepth_message_gap_max_ms\t\
              depth_rtt_p50_ms\tdepth_rtt_max_ms\tdepth_run_delay_ms\tpause_ms\tscript_gaps\tclock_moved_ms\t\
              local_drops\tuplink_drops\tuplink\tuplink_down\tnear_sent\tnear_lost\t\
-             near_rtt_p50_ms\tfar_sent\tfar_lost\tfar_rtt_p50_ms"
+             near_rtt_p50_ms\tfar_sent\tfar_lost\tfar_rtt_p50_ms\t\
+             socket_drops\tsegments_peak\tunread_seconds\tsilent_and_read_seconds"
         )?;
         for (minute, seen) in &self.sampled {
             let ms = |values: &[u64]| or_dash(median(values).map(|us| us / 1_000));
@@ -211,7 +220,7 @@ impl<'a> Judged<'a> {
                 or_dash(seen.pause_ms),
                 seen.refuted_pauses,
                 or_dash(seen.clock.map(|(low, high)| high - low)),
-                seen.local_drops,
+                seen.socket_drops + seen.softnet_drops,
                 seen.link_drops,
                 or_dash(seen.uplink),
                 seen.link_down,
@@ -225,7 +234,14 @@ impl<'a> Judged<'a> {
                     ms(&probe.rtts_us)
                 )?;
             }
-            writeln!(out)?;
+            writeln!(
+                out,
+                "\t{}\t{}\t{}\t{}",
+                seen.socket_drops,
+                seen.segments_peak,
+                seen.behind,
+                self.dark(*minute)
+            )?;
         }
         Ok(())
     }

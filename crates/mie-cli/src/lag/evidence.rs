@@ -21,6 +21,11 @@ pub(super) const UNREAD_BYTES: u64 = 32 * 1024;
 /// No tick for this long: the host, or at least the script, stood still.
 pub(super) const PAUSE_MS: i64 = 3_000;
 
+/// Depth silent for this long with less than [`UNREAD_BYTES`] unread: a
+/// reader that stands still would have twice that waiting by then, at the
+/// demand the bound is made for. So nothing reached the host.
+const DARK_MS: i64 = 2_000;
+
 /// The script's tick, and how late a pause can begin after its last tick.
 const TICK_MS: i64 = 1_000;
 
@@ -69,8 +74,9 @@ struct Tick {
     all_sockets: bool,
     /// The run-queue delay of the depth thread, ns.
     depth_delay: Option<u64>,
-    /// TCP and softnet drops of the host.
-    local_drops: Option<u64>,
+    /// Drops at the sockets of the host, and before them (softnet).
+    socket_drops: Option<u64>,
+    softnet_drops: Option<u64>,
     link: u64,
     link_up: Option<bool>,
     link_drops: Option<u64>,
@@ -117,8 +123,15 @@ pub(super) struct Minute {
     /// came out of order.
     pub(super) segments: u64,
     pub(super) out_of_order: u64,
+    /// The most segments between two ticks.
+    pub(super) segments_peak: u64,
     /// Bytes the depth connection received.
     pub(super) bytes: u64,
+    /// Ticks with [`UNREAD_BYTES`] or more unread.
+    pub(super) behind: u64,
+    /// Ticks at which depth was silent and nothing waited to be read
+    /// ([`dark`]).
+    pub(super) dark: u64,
     /// The longest time since the depth connection last received data.
     pub(super) last_receive_ms: Option<u64>,
     /// The smoothed RTT of the depth connection at every tick.
@@ -132,7 +145,8 @@ pub(super) struct Minute {
     pub(super) refuted_pauses: u64,
     /// UTC minus uptime, smallest and largest.
     pub(super) clock: Option<(i64, i64)>,
-    pub(super) local_drops: u64,
+    pub(super) socket_drops: u64,
+    pub(super) softnet_drops: u64,
     pub(super) link_drops: u64,
     /// Ticks with the uplink down.
     pub(super) link_down: u64,
@@ -162,10 +176,14 @@ impl Minute {
         self.sampled += other.sampled;
         self.paused += other.paused;
         self.segments += other.segments;
+        self.segments_peak = self.segments_peak.max(other.segments_peak);
         self.bytes += other.bytes;
+        self.behind += other.behind;
+        self.dark += other.dark;
         self.out_of_order += other.out_of_order;
         self.rtts_us.extend(&other.rtts_us);
-        self.local_drops += other.local_drops;
+        self.socket_drops += other.socket_drops;
+        self.softnet_drops += other.softnet_drops;
         self.link_drops += other.link_drops;
         self.link_down += other.link_down;
         for (probe, other) in self.probes.iter_mut().zip(&other.probes) {
@@ -237,7 +255,8 @@ impl Evidence {
                         depth_delay: sampled.depth_delay,
                         all_sockets: system.sockets == Some(seen),
                         uptime: system.uptime,
-                        local_drops: system.local_drops,
+                        socket_drops: system.socket_drops,
+                        softnet_drops: system.softnet_drops,
                         link: system.link,
                         link_up: system.link_up,
                         link_drops: system.link_drops,
@@ -277,7 +296,8 @@ enum Sample<'a> {
 
 struct System {
     uptime: Option<i64>,
-    local_drops: Option<u64>,
+    socket_drops: Option<u64>,
+    softnet_drops: Option<u64>,
     link: u64,
     link_up: Option<bool>,
     link_drops: Option<u64>,
@@ -353,10 +373,10 @@ impl<'a> Sample<'a> {
                 for field in [load, cpu, io, memory, bytes] {
                     known::<f64>(field)?;
                 }
-                let (tcp, softnet) = (known::<u64>(tcp)?, known::<u64>(softnet)?);
                 Self::System(System {
                     uptime: known(uptime)?,
-                    local_drops: tcp.zip(softnet).map(|(tcp, softnet)| tcp + softnet),
+                    socket_drops: known(tcp)?,
+                    softnet_drops: known(softnet)?,
                     link: link.parse().ok()?,
                     link_up: match *up {
                         "1" => Some(true),
@@ -573,6 +593,51 @@ pub(super) fn by_minute(
     minutes.0
 }
 
+/// By minute, the ticks at which depth had been silent for [`DARK_MS`] and
+/// less than [`UNREAD_BYTES`] waited to be read: what was missing had not
+/// reached the host. `depth` are the sorted receive times of its messages.
+/// The silence counts from the first tick of a connection, and from the
+/// first one after the script stood still.
+pub(super) fn dark(
+    files: &[Evidence],
+    connections: &Connections,
+    depth: &[i64],
+    (from_ms, to_ms): (i64, i64),
+) -> BTreeMap<i64, u64> {
+    let mut dark = BTreeMap::new();
+    for file in files {
+        let mut since = i64::MIN;
+        // The connection and the uptime at the tick before.
+        let mut last = None;
+        for tick in file
+            .ticks
+            .iter()
+            .filter(|t| (from_ms..to_ms).contains(&t.at))
+        {
+            let (Depth::Up(number, _), Some(socket)) = tick.depth(connections) else {
+                last = None;
+                continue;
+            };
+            let steady = last.is_some_and(|(same, before)| {
+                let gap = tick.uptime.zip(before).map(|(now, before)| now - before);
+                same == number && gap.is_some_and(|gap| gap < PAUSE_MS)
+            });
+            if !steady {
+                since = tick.at;
+            }
+            last = Some((number, tick.uptime));
+            let arrived = depth.partition_point(|at| *at <= tick.at);
+            let newest = depth[..arrived].last().map_or(since, |at| since.max(*at));
+            if tick.at - newest >= DARK_MS && socket.recvq < UNREAD_BYTES {
+                *dark
+                    .entry(tick.at.div_euclid(super::MINUTE_MS))
+                    .or_default() += 1;
+            }
+        }
+    }
+    dark
+}
+
 #[derive(Debug, Default)]
 struct Minutes(BTreeMap<i64, Minute>);
 
@@ -623,7 +688,8 @@ impl Tick {
             Some(false) => true,
             None => false,
         };
-        depth && link && self.all_sockets && self.uptime.is_some() && self.local_drops.is_some()
+        let drops = self.socket_drops.is_some() && self.softnet_drops.is_some();
+        depth && link && drops && self.all_sockets && self.uptime.is_some()
     }
 }
 
@@ -644,6 +710,7 @@ impl Minute {
         self.uplink = tick.uplink.or(self.uplink);
         if let Some(socket) = socket {
             self.unread_max = self.unread_max.max(Some(socket.recvq));
+            self.behind += u64::from(socket.recvq >= UNREAD_BYTES);
             self.last_receive_ms = self.last_receive_ms.max(socket.last_receive_ms);
             self.rtts_us.extend(socket.rtt_us);
         }
@@ -651,7 +718,8 @@ impl Minute {
 
     /// Adds the change of the host's counters between two ticks.
     fn changes(&mut self, old: &Tick, new: &Tick) {
-        self.local_drops += growth(old.local_drops, new.local_drops).unwrap_or(0);
+        self.socket_drops += growth(old.socket_drops, new.socket_drops).unwrap_or(0);
+        self.softnet_drops += growth(old.softnet_drops, new.softnet_drops).unwrap_or(0);
         self.depth_delay_ns += growth(old.depth_delay, new.depth_delay).unwrap_or(0);
         if old.link == new.link {
             self.link_drops += growth(old.link_drops, new.link_drops).unwrap_or(0);
@@ -667,6 +735,7 @@ impl Minute {
         // Either counter lower than before: another socket, a new baseline.
         if let (Some(segments), Some(out_of_order)) = (segments, out_of_order) {
             self.segments += segments;
+            self.segments_peak = self.segments_peak.max(segments);
             self.out_of_order += out_of_order;
             self.bytes += growth(old.bytes, new.bytes).unwrap_or(0);
         }
@@ -783,8 +852,39 @@ mod tests {
         .concat();
         let down = connections(&[]);
         let minute = by_minute(&[parse(&lines)], &down, &[], ALL)[&0].clone();
-        assert_eq!((minute.local_drops, minute.link_drops), (3, 4));
+        assert_eq!((minute.socket_drops, minute.softnet_drops), (1, 2));
+        assert_eq!(minute.link_drops, 4);
         assert!(minute.link_changed);
+    }
+
+    /// Depth silent from 100 ms on, with nothing unread.
+    #[test]
+    fn a_silence_with_nothing_unread_is_dark() {
+        let counted = |queues: &[u64], connections: &Connections, depth: &[i64]| {
+            let lines: String = queues
+                .iter()
+                .enumerate()
+                .map(|(s, q)| tick(s as i64 * 1_000 + 20, (*q, 0, s as u64)))
+                .collect();
+            let dark = dark(&[parse(&lines)], connections, depth, ALL);
+            dark.get(&0).copied().unwrap_or(0)
+        };
+        // The ticks 2.02 s and more after the last message: 3 to 5.
+        let quiet = [0; 6];
+        assert_eq!(counted(&quiet, &connected(), &[1_000]), 3);
+        assert_eq!(counted(&quiet, &connected(), &[1_021]), 2);
+        assert_eq!(counted(&quiet, &connected(), &[1_000, 3_000]), 1);
+        // A reader that stands still has it all waiting.
+        let behind = [0, 0, 0, UNREAD_BYTES, UNREAD_BYTES, UNREAD_BYTES - 1];
+        assert_eq!(counted(&behind, &connected(), &[1_000]), 1);
+        // Another connection starts anew.
+        let two = connections(&[(0, Some(PORT)), (2_500, Some(PORT))]);
+        assert_eq!(counted(&quiet, &two, &[1_000]), 1);
+        assert_eq!(counted(&quiet, &connections(&[]), &[1_000]), 0);
+        // So does the first tick after a pause.
+        let lines = [0, 1, 9, 10, 11].map(|s| tick(s * 1_000 + 20, (0, 0, 9)));
+        let paused = dark(&[parse(&lines.concat())], &connected(), &[1_000], ALL);
+        assert_eq!(paused, BTreeMap::from([(0, 1)]));
     }
 
     #[test]
@@ -1118,7 +1218,11 @@ mod tests {
                 segments: 100 * i,
                 out_of_order: i,
                 rtts_us: vec![i],
-                local_drops: 1,
+                socket_drops: 1,
+                softnet_drops: 3,
+                segments_peak: 9,
+                behind: 5,
+                dark: 6,
                 link_drops: 2,
                 link_down: 3,
                 probes: [probe(300, i), probe(200, 0)],
@@ -1127,7 +1231,9 @@ mod tests {
         }
         assert_eq!((sum.seconds, sum.sampled), (120, 118));
         assert_eq!((sum.segments, sum.out_of_order), (300, 3));
-        assert_eq!((sum.local_drops, sum.link_drops, sum.link_down), (2, 4, 6));
+        assert_eq!((sum.socket_drops, sum.softnet_drops), (2, 6));
+        assert_eq!((sum.link_drops, sum.link_down), (4, 6));
+        assert_eq!((sum.segments_peak, sum.behind, sum.dark), (9, 10, 12));
         assert_eq!(sum.rtts_us, [1, 2]);
         assert_eq!((sum.probes[0].sent, sum.probes[0].lost), (600, 3));
         assert_eq!(sum.probes[1].rtts_us, [200, 200]);

@@ -15,7 +15,8 @@ pub(super) const COMPLETE_PCT: u64 = 95;
 /// around it is suspect.
 const CLOCK_STEP_MS: i64 = 100;
 
-/// Drops per data segment of the depth connection, per mille (H3).
+/// Drops over the usual share per data segment of the depth connection, per
+/// mille (H3).
 const DROPS_PERMILLE: u64 = 10;
 
 /// Out-of-order segments per data segment, per mille: a loss that stalls
@@ -29,10 +30,18 @@ const DOWN_PERMILLE: u64 = 500;
 /// A median RTT this much over the usual one is a queue (N3).
 const QUEUE_US: u64 = 200_000;
 
-/// The most segments that come out of order after one dropped one: 16 % of
-/// them at 2 % of loss on the test link, and less at more loss. More than
-/// that has another cause than the drops.
+/// Segments that one dropped one puts out of order at the October demand of
+/// depth (4 to 10). Only used to accept "host", where a low value is the
+/// cautious one; [`Signals::may_be_own`] has the bound for "network".
 const OUT_OF_ORDER_PER_DROP: u64 = 8;
+
+/// How long a dropped segment can be missing: a round trip until the sender
+/// notices, its timeout (a round trip and 200 ms) when the repeated segment
+/// is dropped too, and a round trip for the repair. Counted as a second at
+/// least, the time between two ticks.
+const HOLE_ROUND_TRIPS: u64 = 3;
+const HOLE_TIMEOUT_MS: u64 = 200;
+const HOLE_LEAST_MS: u64 = 1_000;
 
 /// Lost pings that place a loss, and that rule one out, per mille.
 const PLACE_PERMILLE: u64 = 5;
@@ -143,6 +152,16 @@ fn stands_out(part: u64, whole: u64, usual: (u64, u64), permille: u64) -> bool {
         && (part * usual_whole - usual_part * whole) * 1_000 >= permille * whole * usual_whole
 }
 
+/// Whether more pings got lost than chance makes of the usual share: three
+/// standard errors more. A target that answers only a part of its pings
+/// loses the same share all the time, but not the same number.
+fn beyond_chance(now: &Probe, usual: &Probe) -> bool {
+    let [lost, sent, usual_lost, usual_sent] =
+        [now.lost, now.sent, usual.lost, usual.sent].map(i128::from);
+    let more = lost * usual_sent - usual_lost * sent;
+    more > 0 && more * more >= 9 * usual_lost * sent * (usual_sent + sent)
+}
+
 /// Whether the pings of `minutes` minutes were sent, so that a loss would
 /// show.
 fn probed(probe: &Probe, minutes: u64) -> bool {
@@ -166,7 +185,7 @@ fn pct(part: u64, whole: u64) -> String {
 
 impl Minute {
     fn drops(&self) -> u64 {
-        self.local_drops + self.link_drops
+        self.socket_drops + self.softnet_drops + self.link_drops
     }
 
     /// Whether the depth reader or the whole host stood still.
@@ -207,9 +226,15 @@ impl Minute {
         self.segments >= SHARE_SEGMENTS && !self.lossy()
     }
 
-    /// Whether the host dropped enough to explain a stall (H3).
+    /// Whether the host dropped as many as H3 asks for, usual or not.
     fn dropped(&self) -> bool {
         reaches(self.drops(), self.segments, DROPS_PERMILLE)
+    }
+
+    /// Whether the reader was behind, or the host stood still, for half of
+    /// the minute: what it takes to make half of the messages late.
+    fn held_up_for_half(&self) -> bool {
+        (self.behind + self.paused) * 2 >= 60
     }
 
     /// Whether the host's drops explain what came out of order. They are
@@ -328,6 +353,74 @@ impl Signals<'_> {
             && (usual.1 == 0 || stands_out(probe.lost, probe.sent, usual, NO_LOSS_PERMILLE))
     }
 
+    /// The packets of `minute` that the host dropped over the usual share, as
+    /// `drops` counts them. Rounded up.
+    fn excess(&self, minute: &Minute, drops: impl Fn(&Minute) -> u64) -> u64 {
+        let expected = self.usual.map_or(0, |usual| {
+            let share = u128::from(drops(usual)) * u128::from(minute.segments);
+            share / u128::from(usual.segments.max(1))
+        });
+        drops(minute).saturating_sub(u64::try_from(expected).unwrap_or(u64::MAX))
+    }
+
+    /// The part of [`Self::excess`] that is certainly the host's: drops at
+    /// its sockets. A packet that is dropped earlier may be lost for want of
+    /// a clean link, and depth's or not.
+    fn socket_excess(&self, minute: &Minute) -> u64 {
+        self.excess(minute, |m| m.socket_drops)
+    }
+
+    /// H3 in one minute, and depth shows the loss.
+    fn own_loss(&self, minute: &Minute) -> bool {
+        reaches(self.socket_excess(minute), minute.segments, DROPS_PERMILLE) && minute.lossy()
+    }
+
+    /// Whether the drops over the usual can be all of what `minute` shows as
+    /// loss. An upper bound: for every drop, all segments that arrive while
+    /// the dropped one is missing, at the highest rate and the longest round
+    /// trip of the episode. True where the round trip is not known.
+    fn may_be_own(&self, minute: &Minute) -> bool {
+        let excess = self.excess(minute, Minute::drops);
+        if excess == 0 || !minute.lossy() {
+            return false;
+        }
+        self.sum.rtts_us.iter().max().is_none_or(|rtt_us| {
+            let missing_ms = HOLE_ROUND_TRIPS * rtt_us / 1_000 + HOLE_TIMEOUT_MS;
+            let most = excess
+                .saturating_mul(self.sum.segments_peak)
+                .saturating_mul(missing_ms.max(HOLE_LEAST_MS));
+            minute.out_of_order.saturating_mul(1_000) <= most
+        })
+    }
+
+    /// Whether the host's own drops can be the loss of the episode or of one
+    /// of its minutes, or the lost pings of a path that is down.
+    fn loss_may_be_own(&self, outage: bool) -> bool {
+        let lost = self.sum.probes[0].lost;
+        self.may_be_own(&self.sum)
+            || self.any(|m| self.may_be_own(m))
+            || (outage && lost > 0 && self.excess(&self.sum, Minute::drops) >= lost)
+    }
+
+    /// N4: a loss below N1 that the near pings confirm. Bursts of loss leave
+    /// few segments out of order for each lost one, and lose pings as often.
+    fn confirmed_loss(&self) -> bool {
+        let Some(usual) = self.usual else {
+            return false;
+        };
+        let sum = &self.sum;
+        let near = &sum.probes[0];
+        let share = (usual.out_of_order, usual.segments);
+        let below = !reaches(sum.out_of_order, sum.segments, LOSS_PERMILLE);
+        below
+            && sum.lossy()
+            && stands_out(sum.out_of_order, sum.segments, share, CLEAN_PERMILLE)
+            && !self.any(|m| self.excess(m, Minute::drops) > 0)
+            && self.covers(Minute::lossy)
+            && beyond_chance(near, &usual.probes[0])
+            && self.place().0 == Place::Local
+    }
+
     /// What speaks against "host" although it shows a host signal: every
     /// trace of the network, and what is missing to rule one out.
     fn against_host(&self) -> Vec<String> {
@@ -366,23 +459,24 @@ impl Signals<'_> {
             "the uplink was down, or another one",
         );
         let first = self.stalled.iter().take(1).map(|s| (&s.before, 0));
-        let own = self.stalled.iter().map(|s| (&s.now, s.before.drops()));
+        let stalled = self.stalled.iter();
+        let own = stalled.map(|s| (&s.now, self.socket_excess(&s.before)));
         against.check(
             first
                 .chain(own)
-                .all(|(m, before)| !m.lossy() || m.explained_by(m.drops() + before))
-                && (!self.sum.lossy() || self.sum.explained_by(self.sum.drops())),
-            "more segments out of order than the host's drops explain",
+                .all(|(m, before)| !m.lossy() || m.explained_by(self.socket_excess(m) + before))
+                && (!self.sum.lossy() || self.sum.explained_by(self.socket_excess(&self.sum))),
+            "more segments out of order than the drops at its sockets explain",
+        );
+        against.check(
+            !ever(&|m| m.dark > 0),
+            "depth was silent for seconds with nothing unread",
+        );
+        against.check(
+            all(&|m| !m.late_throughout() || m.held_up_for_half() || self.own_loss(m)),
+            "depth was late throughout a minute, and the reader behind for less than half of it",
         );
         against.0
-    }
-
-    /// H3 stands out from the usual drops.
-    fn unusual_drops(&self) -> bool {
-        self.usual.is_some_and(|usual| {
-            let share = (usual.drops(), usual.segments);
-            stands_out(self.sum.drops(), self.sum.segments, share, DROPS_PERMILLE)
-        })
     }
 
     /// N1 stands out from the usual share.
@@ -523,11 +617,14 @@ impl Signals<'_> {
             let few = format!("{losses}, too few to place the loss");
             return (Place::Undetermined, few);
         }
+        // A ping the host dropped itself is no loss on the way.
+        let own = self.excess(&self.sum, Minute::drops);
         let lossy = |target: usize| {
             let probe = &self.sum.probes[target];
             self.usual.is_some_and(|usual| {
                 let share = (usual.probes[target].lost, usual.probes[target].sent);
-                stands_out(probe.lost, probe.sent, share, PLACE_PERMILLE)
+                let lost = probe.lost.saturating_sub(own);
+                stands_out(lost, probe.sent, share, PLACE_PERMILLE)
             })
         };
         let queue = |target: usize| self.queues(&self.sum)[target] == Some(true);
@@ -601,7 +698,7 @@ pub(super) fn classify(stalled: &[Stalled], usual: &Usual) -> Verdict {
     let sum = &signals.sum;
     let unread = signals.any(|m| m.unread);
     let paused = signals.any(|m| m.pause_ms.is_some());
-    let drops = reaches(sum.drops(), sum.segments, DROPS_PERMILLE);
+    let drops = reaches(signals.socket_excess(sum), sum.segments, DROPS_PERMILLE);
     let loss = reaches(sum.out_of_order, sum.segments, LOSS_PERMILLE);
     let outage = signals.any(Minute::path_down);
     let queue = signals.near_queue(sum);
@@ -619,11 +716,18 @@ pub(super) fn classify(stalled: &[Stalled], usual: &Usual) -> Verdict {
             longest.unwrap_or(0)
         ));
     }
-    if drops {
+    // Always, whether they are a signal or not.
+    if sum.drops() > 0 {
         reasons.push(format!(
-            "H3: the host dropped {} packets for {} data segments",
+            "{}the host dropped {} packets for {} data segments, {} over the usual share: {} at \
+             its sockets, {} before them, {} at the uplink",
+            if drops { "H3: " } else { "" },
             sum.drops(),
-            sum.segments
+            sum.segments,
+            signals.excess(sum, Minute::drops),
+            sum.socket_drops,
+            sum.softnet_drops,
+            sum.link_drops
         ));
     }
     if loss {
@@ -655,15 +759,9 @@ pub(super) fn classify(stalled: &[Stalled], usual: &Usual) -> Verdict {
             let doubts = format!("but {}", against.join(", "));
             return end(Class::Undetermined, None, doubts);
         }
-        // A share that is not unusual explains nothing, here and below.
-        let dropped = drops && signals.unusual_drops();
-        if drops && !dropped {
-            let usual = "but the drops do not stand out from the unstalled minutes";
-            return end(Class::Undetermined, None, usual.to_owned());
-        }
         // Drops that hit depth leave a gap in its segments; without one they
         // were those of other sockets.
-        let covered = signals.covers(|m| m.held_up() || (dropped && m.dropped() && m.lossy()));
+        let covered = signals.covers(|m| m.held_up() || (drops && signals.own_loss(m)));
         return if covered {
             let covers = "in every stalled minute or the one before";
             end(Class::Host, None, covers.to_owned())
@@ -673,22 +771,29 @@ pub(super) fn classify(stalled: &[Stalled], usual: &Usual) -> Verdict {
         };
     }
     if loss || outage || queue {
-        // Fewer drops than H3 asks for can still explain the loss.
-        if loss && !outage && !queue && sum.explained_by(sum.drops()) {
-            let own = format!("but the host dropped {} packets itself", sum.drops());
-            return end(Class::Undetermined, None, own);
+        if signals.loss_may_be_own(outage) {
+            let own = "but the packets the host dropped itself can be all of the loss";
+            return end(Class::Undetermined, None, own.to_owned());
         }
         let lossy = loss && signals.unusual_loss();
         let covered = signals.covers(|m| {
             (lossy && m.lossy()) || signals.unusual_outage(m) || (queue && signals.near_queue(m))
         });
         return if covered {
-            let (place, why) = signals.place();
+            let (place, mut why) = signals.place();
+            if matches!(place, Place::Unseen | Place::Undetermined) {
+                why += "; this does not say whether the uplink is the cause";
+            }
             end(Class::Network, Some(place), why)
         } else {
             let part = "but not in every stalled minute, or no more than in unstalled ones";
             end(Class::Undetermined, None, part.to_owned())
         };
+    }
+    if signals.confirmed_loss() {
+        let (place, why) = signals.place();
+        let confirmed = format!("N4: {share} of the segments out of order, and {why}");
+        return end(Class::Network, Some(place), confirmed);
     }
     let against = signals.against_exchange();
     if against.is_empty() {
@@ -720,6 +825,7 @@ mod tests {
             sampled: 60,
             unread_max: Some(0),
             segments: 2_000,
+            segments_peak: 34,
             bytes: 1_800_000,
             last_receive_ms: Some(100),
             rtts_us: vec![240_000; 60],
@@ -777,14 +883,16 @@ mod tests {
     fn h1(m: &mut Minute) {
         m.unread = true;
         m.unread_max = Some(97_312);
+        m.behind = 60;
     }
+    /// Late are the messages of the pause, not half of the minute's.
     fn pause(m: &mut Minute) {
         m.pause_ms = Some(8_000);
+        m.depth_p50_ms = Some(100);
     }
     /// 2 % drops of 2 000 segments, and the 16 % out of order they cause.
     fn h3(m: &mut Minute) {
-        m.local_drops = 28;
-        m.link_drops = 12;
+        m.socket_drops = 40;
         m.out_of_order = 320;
     }
     /// 16 % out of order.
@@ -859,16 +967,16 @@ mod tests {
     fn classify_thresholds() {
         use Class::{Exchange, Host, Network, Undetermined};
         // H3: 19 and 20 drops of 2 000 segments.
-        let dropped = |local, link| {
+        let dropped = |socket, link| {
             class(move |m: &mut Minute| {
-                (m.local_drops, m.link_drops) = (local, link);
+                (m.socket_drops, m.link_drops) = (socket, link);
                 m.out_of_order = 90;
             })
         };
         assert_eq!(dropped(19, 0), Undetermined);
         assert_eq!(dropped(20, 0), Host);
-        assert_eq!(dropped(0, 20), Host);
-        assert_eq!(class(|m| m.local_drops = 19), Exchange);
+        assert_eq!(dropped(0, 20), Undetermined);
+        assert_eq!(class(|m| m.socket_drops = 19), Exchange);
         // N1: 99 and 100 of 2 000 out of order.
         assert_eq!(class(|m| m.out_of_order = 99), Undetermined);
         assert_eq!(class(|m| m.out_of_order = 100), Network);
@@ -959,7 +1067,7 @@ mod tests {
     /// One minute of the episode lacks one thing: never "exchange".
     #[test]
     fn exchange_needs_every_piece_of_evidence() {
-        let gone: [Change; 35] = [
+        let gone: [Change; 37] = [
             ("the whole minute", |m| *m = Minute::default()),
             ("the depth socket", |m| m.sampled = 40),
             ("segments", |m| m.segments = 0),
@@ -979,7 +1087,9 @@ mod tests {
             // The kernel smooths: one new sample of a queue raises it by an
             // eighth, so one value that is high counts.
             ("a usual RTT of depth", |m| m.rtts_us[59] = 440_000),
-            ("a host without drops", |m| m.local_drops = 20),
+            ("a host without drops", |m| m.socket_drops = 20),
+            ("a softnet without drops", |m| m.softnet_drops = 20),
+            ("an uplink without drops", |m| m.link_drops = 20),
             ("replies of the near target", |m| {
                 m.probes[0].rtts_us.clear()
             }),
@@ -1036,7 +1146,7 @@ mod tests {
             |m| m.sampled = 57,
             |m| m.depth_p50_ms = Some(1_000),
             |m| m.rtts_us[59] = 439_999,
-            |m| m.local_drops = 19,
+            |m| m.socket_drops = 19,
             |m| m.mark = Some((57, 999)),
         ] {
             let verdict = classify(&episode(4, enough), &usual());
@@ -1058,7 +1168,7 @@ mod tests {
             |m| m.probes[0] = Probe::default(),
             |m| m.probes[1].sent = 200,
             |m| lose(&mut m.probes[0], 3),
-            |m| m.local_drops = 20,
+            |m| m.link_drops = 20,
             n3,
             |m| m.probes[1].rtts_us = vec![450_000; 300],
             |m| m.rtts_us[0] = 440_000,
@@ -1129,7 +1239,8 @@ mod tests {
     #[test]
     fn a_signal_must_cover_every_stalled_minute() {
         let stalls = |signal: fn(&mut Minute), minutes: &[usize]| {
-            let mut all = episode(8, |_| ());
+            // Late in the tail alone, as a pause of some seconds makes it.
+            let mut all = episode(8, |m| m.depth_p50_ms = Some(100));
             for at in minutes {
                 signal(&mut all[*at].now);
                 if at + 1 < all.len() {
@@ -1231,7 +1342,8 @@ mod tests {
         // A host that stands still sends no pings meanwhile.
         let asleep = |sent| {
             class(move |m: &mut Minute| {
-                (m.pause_ms, m.paused) = (Some(20_000), 20);
+                pause(m);
+                m.paused = 20;
                 for probe in &mut m.probes {
                     probe.sent = sent;
                     probe.rtts_us.truncate(sent as usize);
@@ -1249,7 +1361,7 @@ mod tests {
     fn drops_must_be_those_of_depth() {
         let with = |drops, ooo| {
             class(move |m: &mut Minute| {
-                m.local_drops = drops;
+                m.socket_drops = drops;
                 m.out_of_order = ooo;
             })
         };
@@ -1260,18 +1372,214 @@ mod tests {
         assert_eq!(with(40, 0), Class::Undetermined);
         assert_eq!(with(40, 19), Class::Undetermined);
         assert_eq!(with(40, 20), Class::Host);
-        // Under the 1 % of H3, and still enough to explain the loss.
-        assert_eq!(with(15, 120), Class::Undetermined);
-        assert_eq!(with(14, 120), Class::Network);
         // In one minute the drops, in another the loss.
         let mut apart = episode(4, h3);
-        apart[3].now.local_drops = 0;
-        apart[3].now.link_drops = 0;
-        apart[2].now.local_drops = 0;
-        apart[2].now.link_drops = 0;
+        apart[3].now.socket_drops = 0;
+        apart[2].now.socket_drops = 0;
         apart[3].before = apart[2].now.clone();
-        apart[0].now.local_drops = 200;
+        apart[0].now.socket_drops = 200;
         assert_eq!(classify(&apart, &usual()).class, Class::Undetermined);
+    }
+
+    /// Fewer drops than H3 asks for can still be all of the loss: 34
+    /// segments for each in a second, the most a tick showed.
+    #[test]
+    fn a_loss_that_may_be_the_hosts_is_not_the_networks() {
+        let with = |drops, ooo| {
+            [
+                (|m, n| m.socket_drops = n) as fn(&mut Minute, u64),
+                |m, n| m.softnet_drops = n,
+                |m, n| m.link_drops = n,
+            ]
+            .map(|set| {
+                class(move |m: &mut Minute| {
+                    set(m, drops);
+                    m.out_of_order = ooo;
+                })
+            })
+        };
+        assert_eq!(with(8, 197), [Class::Undetermined; 3]);
+        assert_eq!(with(3, 102), [Class::Undetermined; 3]);
+        assert_eq!(with(3, 103), [Class::Network; 3]);
+        // A round trip of 500 ms leaves a segment missing for 1.7 s: 173.
+        let slow = |ooo| {
+            class(move |m: &mut Minute| {
+                m.rtts_us = vec![400_000; 60];
+                m.rtts_us[7] = 500_000;
+                (m.link_drops, m.out_of_order) = (3, ooo);
+            })
+        };
+        assert_eq!(slow(173), Class::Undetermined);
+        assert_eq!(slow(174), Class::Network);
+        // Without a round trip there is no bound.
+        let unknown = class(|m| {
+            m.rtts_us.clear();
+            (m.link_drops, m.out_of_order) = (1, 800);
+        });
+        assert_eq!(unknown, Class::Undetermined);
+        // In one minute alone, beside heavy loss in the others.
+        let mut one = episode(4, |m| m.out_of_order = 800);
+        (one[1].now.link_drops, one[1].now.out_of_order) = (4, 120);
+        assert_eq!(classify(&one, &usual()).class, Class::Undetermined);
+        // The pings of a dead path were dropped on the host.
+        let dead = |drops| {
+            class(move |m: &mut Minute| {
+                n2(m);
+                m.link_drops = drops;
+            })
+        };
+        assert_eq!(dead(299), Class::Network);
+        assert_eq!(dead(300), Class::Undetermined);
+        // As many drops all the time are no more than usual, for the host
+        // and for the network.
+        let mut dropping = clean();
+        dropping.socket_drops = 40;
+        let judge = |drops| {
+            let minutes = episode(4, |m| (n1(m), m.socket_drops = drops).0);
+            classify(&minutes, &usual_of(&dropping, 100))
+        };
+        let same = judge(40);
+        assert_eq!(same.class, Class::Network, "{:?}", same.reasons);
+        assert!(same.reasons[0].contains("dropped 160 packets"));
+        assert_eq!(judge(50).class, Class::Undetermined);
+    }
+
+    /// Pings that the host may have dropped itself do not place a loss.
+    #[test]
+    fn dropped_pings_do_not_place_a_loss() {
+        let place = |drops| {
+            judge(move |m: &mut Minute| {
+                m.out_of_order = 800;
+                lose(&mut m.probes[0], 3);
+                m.link_drops = drops;
+            })
+        };
+        assert_eq!(place(1), (Class::Network, Some(Place::Local)));
+        assert_eq!(place(2), (Class::Network, Some(Place::Undetermined)));
+    }
+
+    /// N4: 1 % to 5 % out of order, and near pings lost over the usual.
+    #[test]
+    fn lost_near_pings_confirm_a_small_loss() {
+        let open = (Class::Undetermined, None);
+        let local = (Class::Network, Some(Place::Local));
+        let judge = |minutes: usize, usual: &Usual, change: &dyn Fn(&mut Minute)| {
+            let verdict = classify(&episode(minutes, change), usual);
+            (verdict.class, verdict.place)
+        };
+        let with = |ooo, lost| {
+            judge(4, &usual(), &|m| {
+                m.out_of_order = ooo;
+                lose(&mut m.probes[0], lost);
+            })
+        };
+        // 19, 20, 99 of 2 000; from 100 on N1 needs no ping.
+        assert_eq!(with(19, 2), open);
+        assert_eq!(with(20, 2), local);
+        assert_eq!(with(99, 2), local);
+        assert_eq!(with(99, 1), open);
+        assert_eq!(with(100, 0).0, Class::Network);
+        // The far pings alone confirm nothing: the loss may be anywhere.
+        let n4 = |m: &mut Minute| {
+            m.out_of_order = 60;
+            lose(&mut m.probes[0], 6);
+        };
+        let n4_and = |change: fn(&mut Minute)| judge(4, &usual(), &|m| (n4(m), change(m)).0);
+        assert_eq!(n4_and(|_| ()), local);
+        let far = |m: &mut Minute| {
+            m.out_of_order = 60;
+            lose(&mut m.probes[1], 6);
+        };
+        assert_eq!(judge(4, &usual(), &far), open);
+        // Any host signal, any drop, and missing evidence.
+        for change in [
+            h1 as fn(&mut Minute),
+            pause,
+            |m| m.socket_drops = 1,
+            |m| m.softnet_drops = 1,
+            |m| m.link_drops = 1,
+            |m| m.probes[0].sent = 284,
+            |m| m.seconds = 56,
+            |m| m.clock = Some((1_000, 1_100)),
+        ] {
+            assert_eq!(n4_and(change), open);
+        }
+        // As many pings as any place needs, and minutes to compare with.
+        assert_eq!(judge(3, &usual(), &n4), local);
+        assert_eq!(judge(2, &usual(), &n4), open);
+        assert_eq!(judge(4, &usual_of(&clean(), 2), &n4), open);
+        // Every stalled minute, or the one before, has some loss.
+        let mut part = episode(6, n4);
+        for at in [2, 3] {
+            part[at].now.out_of_order = 0;
+            part[at + 1].before = part[at].now.clone();
+        }
+        assert_eq!(classify(&part, &usual()).class, Class::Undetermined);
+        // As much out of order all the time, or less than 1 % more.
+        let mut lossy = clean();
+        lossy.out_of_order = 41;
+        assert_eq!(judge(4, &usual_of(&lossy, 100), &n4), open);
+        lossy.out_of_order = 40;
+        assert_eq!(judge(4, &usual_of(&lossy, 100), &n4), local);
+    }
+
+    /// A near target that answers only so many pings loses a constant share,
+    /// give or take chance: 80 of 1 200 here, and 9 of standard deviation.
+    #[test]
+    fn a_target_that_limits_pings_confirms_nothing() {
+        let mut limited = clean();
+        lose(&mut limited.probes[0], 20);
+        let with = |lost| {
+            let minutes = episode(4, |m| {
+                m.out_of_order = 60;
+                lose(&mut m.probes[0], lost);
+            });
+            classify(&minutes, &usual_of(&limited, 100)).class
+        };
+        assert_eq!(with(20), Class::Undetermined);
+        // 1.67 % more, and still chance.
+        assert_eq!(with(25), Class::Undetermined);
+        assert_eq!(with(30), Class::Network);
+    }
+
+    /// Host signals that something else contradicts.
+    #[test]
+    fn a_host_signal_must_explain_the_lateness() {
+        // Late throughout, and the reader behind for half of the minute.
+        let behind = |ticks| class(move |m: &mut Minute| (h1(m), m.behind = ticks).0);
+        assert_eq!(behind(30), Class::Host);
+        assert_eq!(behind(29), Class::Undetermined);
+        // The tail alone needs no more than the signal.
+        let tail = class(|m| {
+            h1(m);
+            (m.behind, m.depth_p50_ms) = (2, Some(999));
+        });
+        assert_eq!(tail, Class::Host);
+        let paused = |seconds| {
+            class(move |m: &mut Minute| {
+                pause(m);
+                (m.paused, m.depth_p50_ms) = (seconds, Some(1_000));
+            })
+        };
+        assert_eq!(paused(30), Class::Host);
+        assert_eq!(paused(29), Class::Undetermined);
+        // A silence with nothing unread, in the minute before as well.
+        assert_eq!(class(|m| (h1(m), m.dark = 1).0), Class::Undetermined);
+        let mut before = episode(4, h1);
+        before[0].before.dark = 1;
+        assert_eq!(classify(&before, &usual()).class, Class::Undetermined);
+        // Only drops at the sockets are certainly the host's.
+        for elsewhere in [(|m| m.link_drops = 40) as fn(&mut Minute), |m| {
+            m.softnet_drops = 40
+        }] {
+            let moved = |m: &mut Minute| {
+                h3(m);
+                m.socket_drops = 0;
+                elsewhere(m);
+            };
+            assert_eq!(class(moved), Class::Undetermined);
+            assert_eq!(class(|m| (moved(m), h1(m)).0), Class::Undetermined);
+        }
     }
 
     /// Host signals beside a share that is not clean contradict each other.
