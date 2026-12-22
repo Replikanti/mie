@@ -2645,16 +2645,16 @@
    "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
    "epic": null,
    "order": 103,
-   "state": "ready",
-   "owner": null,
-   "user": null,
-   "machine": null,
-   "session": null,
-   "dispatched": null,
+   "state": "claimed",
+   "owner": "5e9a004f",
+   "user": "ylohnitram",
+   "machine": "df82df",
+   "session": true,
+   "dispatched": true,
    "parked": null,
    "pr": null,
-   "note": "added by sync — run reorder",
-   "updated_at": "2026-12-11T15:11:58+00:00",
+   "note": "",
+   "updated_at": "2026-12-22T04:39:44+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2666,14 +2666,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T02:16:54+00:00",
-   "issue": 217,
-   "from": "plan-review",
-   "to": "implementing",
-   "by": "42cfe0a4",
-   "note": null
-  },
   {
    "at": "2026-11-15T03:17:27+00:00",
    "issue": 217,
@@ -3065,6 +3057,14 @@
    "to": "done",
    "by": "0ba736ab",
    "note": "KEEP 2000 ms (owner 12-11), ADR-032 addendum PR #237; stall -> #236; audit fix #238"
+  },
+  {
+   "at": "2026-12-22T04:39:44+00:00",
+   "issue": 236,
+   "from": "ready",
+   "to": "claimed",
+   "by": "5e9a004f",
+   "note": "dispatched"
   }
  ],
  "open": [
@@ -3092,7 +3092,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-12T00:44:04+00:00",
+ "updated_at": "2026-12-22T04:39:44+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3103,7 +3103,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1797036244,
+  "at": 1797914384,
   "private": false
  },
  "profiles": {
