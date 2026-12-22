@@ -37,7 +37,9 @@ is marked **Breaking:** under `Changed`. Releases are cut as described in
   Linux 5.4 or newer. `mie capture-lag --evidence <file>` (repeatable)
   joins it with the raw store: `EVIDENCE` rows per minute, one `COVERAGE`
   row, and for every episode a `CLASS` row: `host`, `network` (with the
-  place on it), `exchange` or `undetermined`, with the reasons. Missing,
+  place on it), `exchange` or `undetermined`, with the reasons, and with a
+  note where a network class does not say whether the uplink is the cause.
+  Missing,
   partial or contradicting evidence is always `undetermined`, as is every
   episode of a run stored before this change. Without `--evidence` the
   output is unchanged. The journal's `connected` lines gain `local_port`,

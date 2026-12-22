@@ -99,9 +99,10 @@ data segments of the depth connection.
 |---|---|---|---|
 | H1 | Bytes wait unread | Recv-Q ≥ 32 KiB on two consecutive ticks | About one second of the October median demand (26 to 56 kB/s). Lower, one burst counts; higher, a stall of a second is missed |
 | H2 | The host paused | No tick for 3 s, and the capture received nothing either | Two missed ticks are scheduling noise on a loaded host |
-| H3 | The host dropped packets | Local and uplink drops ≥ 1 % of the segments, and depth segments out of order (≥ 1 %) in the same minutes | October stalled from about 1 % of late `markPrice` messages on. The drops are counted for all sockets and all uplink traffic, so depth has to show them too |
+| H3 | The host dropped packets | Drops at its sockets (`TCPBacklogDrop`, `TCPRcvQDrop`, `RcvPruned`) ≥ 1 % of the segments over the usual share, and depth segments out of order (≥ 1 %) in the same minutes | October stalled from about 1 % of late `markPrice` messages on. The drops are counted for all sockets, so depth has to show them too. Drops before the sockets and at the uplink never make a "host": they hit pings as well, and a host stall loses none (D6.4) |
 | N1 | Loss | Out-of-order share ≥ 5 % | 16 % at the mildest loss that stalled the test link, 0 % without loss |
 | N2 | Path down | A *wide* minute (`markPrice` silent or ≥ 10 s late), and near loss ≥ 50 % or the uplink down | 10 s: the largest `markPrice` lag of the narrow s4 minutes was 3.6 s. 50 %: a loss that high caps a connection near 10 kB/s at 240 ms RTT, under half of the 26 kB/s depth needs, so nothing gets through; October's loss was 1 to 6 %. Lower, a lossy path is called dead, which N1 judges better; higher, an outage of half a minute is missed |
+| N4 | A small loss that the near pings confirm (*added*) | Out-of-order share 1 % to 5 % and 1 % over the usual, near loss ≥ 0.5 % and three standard errors over the usual, no host signal, no drop over the usual | See "Two observations of a small loss" in D5 |
 | N3 | A queue on the path | Near median RTT ≥ 200 ms over the usual (depth connection: its largest RTT) | Chosen, not measured: a shared queue that makes depth a second late adds a second, and the near RTT of the capture host's mobile uplink moved between 10 and 69 ms over 71 replies. The kernel smooths the depth connection's RTT (an eighth of each new sample, one in 30 s), so there the median would hide a queue |
 | X | None of these | Out-of-order share < 1 %, near and far loss < 0.2 %, and all of D6 | A loss of 0.2 % caps a connection near 160 kB/s at 240 ms RTT, above the busiest tenth of the FOMC minutes (100 kB/s) |
 
@@ -116,16 +117,64 @@ error of reading the two clocks.
 |---|---|---|
 | H1 or H2 | no trace of any (D6.4) | **host** |
 | H3 | N1 or less, explained by the drops; no other trace | **host** |
-| none | N1, N2 or N3 | **network** |
+| none | N1, N2 or N3, and no drops that may be the loss | **network** |
+| none | N4 | **network**, local uplink or its operator |
 | none | none, and X holds | **exchange** |
 | any | any other combination | undetermined |
 
-**What drops explain:** at most eight segments out of order each. On the
-test link 2.0 % of loss put 16 % out of order, 6.8 % put 30 %, so eight is
-the most one lost segment did. A larger factor lets unrelated drops pass
-for the cause, a smaller one refuses real ones at low loss. The other way
-round, drops under 1 % that could explain all of the loss leave N1 alone
-*undetermined* (*added*).
+**What drops explain** (*added*). One missing segment puts out of order
+what arrives until it is repaired: the rate of the connection times that
+delay. At a round trip of 240 ms that is 4 to 10 segments at the demand of
+the October minutes (26 to 56 kB/s) and 17 at 100 kB/s. No one number fits
+both directions, so each takes the cautious side:
+
+- **For "host" a drop explains at most eight segments.** A low value is the
+  cautious one: more segments out of order than that have another cause as
+  well. A larger factor lets unrelated drops pass for the cause, a smaller
+  one refuses real ones at low loss.
+- **For "network" a drop may explain far more.** Drops over the usual
+  share, wherever the host counted them, leave a loss *undetermined* unless
+  even an upper bound of what they put out of order is less than what was
+  seen, over the episode and in each of its minutes. The bound for one drop
+  is the most segments any second of the episode brought, times the time a
+  segment can stay missing: 3 round trips + 200 ms, and a second at least,
+  because the rate is only known per second. The longest round trip of the
+  episode counts, and without any there is no bound. Three round trips and
+  200 ms are the round trip until the sender hears of the gap, its timeout
+  (a round trip and at least 200 ms on Linux) when the repeated segment is
+  dropped too, and the round trip of the repair. At 240 ms that is 0.92 s,
+  so one second: 29 segments a drop at 40 kB/s, 71 at 100 kB/s (1 400 B a
+  segment). Per drop it holds for a segment that is dropped up to four
+  times in a row. With a sender that waits the full second of RFC 6298 it
+  holds for two; a third drop of the same segment, at a drop share of 1 %,
+  is one in 10 000.
+  Without the third round trip the bound would miss the repair; a higher
+  one only makes more episodes *undetermined*.
+- A path that is down (N2) is *undetermined* when the host dropped as many
+  packets as near pings are missing, and drops are taken off the lost pings
+  before a place is given.
+
+Drops are compared with the usual share in all of this, so a host that
+always drops 1 % can still have a network stall. "Exchange" alone asks for
+fewer than 1 % drops whatever is usual: there nothing may be left that
+could be the cause. The `CLASS` row names the drops of an episode whenever
+there are any, with the part over the usual.
+
+**Two observations of a small loss (N4, *added*).** Loss comes in bursts,
+and a burst takes several segments of one gap: few segments out of order
+for each lost one, and a share under the 5 % of N1. The pings to the near
+target take the same path and are counted on their own. When both show
+more loss than usual, two independent observations say the same, and the
+near one says where. In the model of D7 N1 alone misses most episodes of
+that kind. The lower bound of 1 % is that of "no loss" in X, and 0.5 % is
+that of the place, whose other conditions hold as well (three minutes, 900
+pings). As for every signal, each stalled minute or the one before it has
+to show the loss (D6.2). A near target that answers only so many pings a
+second loses a constant share, which cancels out against the usual one; the
+number of lost pings still scatters, so it also has to be three standard
+errors over the usual. At 6.7 % usual loss and 1 200 pings that is 2.3 %
+more instead of 0.5 %. **This was decided before the first capture**, on
+the model alone. The 5 % of N1 stays as it is.
 
 Evidence for fewer than 95 % of an episode's seconds is *undetermined*:
 three missing seconds a minute are ordinary jitter, more can hide a pause.
@@ -152,8 +201,10 @@ The plan called the third row "the route to the exchange or its edge".
 That is one reading of it only. Pings are 64 bytes; a radio link or a
 policer that drops 1 400-byte segments alone leaves the same trace on the
 local uplink. **The row does not say whose loss it was, and decides nothing
-about the uplink of #106** (*added*). A ping of full size to the near
-target would close the gap; it is left out until a session needs it.
+about the uplink of #106** (*added*). The same holds for a place that is
+open. The `CLASS` row says so itself in both cases. A ping of full size to
+the near target would close the gap; it is left out until a session needs
+it.
 
 ### D6. What guards the rule (*added*)
 
@@ -161,7 +212,7 @@ The plan's table alone reads some gaps in the evidence as a class. These
 guards only ever turn a class into *undetermined*. Their thresholds are
 those of D3 to D5; the one of guard 3 is derived there.
 
-1. **A signal stands out from the usual.** N1, H3, near loss (N2 and the
+1. **A signal stands out from the usual.** N1, H3, N4, near loss (N2 and the
    place) and far loss must exceed the usual share by their own threshold,
    as N3 does. Reordering, ICMP limits or dropped broadcast packets that
    are there all day explain no stall.
@@ -181,7 +232,19 @@ those of D3 to D5; the one of guard 3 is derived there.
    to either target or on the depth connection; the uplink was up, and the
    same; segments are out of order only as far as D5 explains; and the
    pings were sent all the time the host was running. The minute before the
-   episode is looked at as well.
+   episode is looked at as well. Nor may the lateness itself speak against
+   the host signal:
+   - **No tick finds depth silent for 2 s with less than 32 KiB unread.** A
+     reader that stands still has twice that waiting by then, at the median
+     demand. Nothing waiting means that nothing arrived. A shorter time
+     refuses slow seconds of a real host stall, a longer one misses shorter
+     blackouts of the depth route.
+   - **Where the median message of a minute is 1 s late, the reader is behind
+     or the host stands still for 30 of its 60 seconds**, or H3 holds in it.
+     A queue that makes half of the messages late is there half of the
+     time. Less, and a sender that is late all the time passes for the host
+     after two bad ticks. A loss (H3) delays messages without filling the
+     queue, so it is exempt.
 5. **"Exchange" is what is left, so nothing may be missing.** In every
    stalled minute: the depth connection sampled in 57 of 60 seconds, 100
    segments or more (fewer cannot show 1 %), the reader never a second's
@@ -238,6 +301,28 @@ both targets losing pings, a depth connection that falls behind and comes
 back on a new port every 78 s. It ends as *network, local uplink or its
 operator*.
 
+**A model, not a measurement** (`lag/october.rs`), asks how many October
+episodes the rule would have called *network*. From the stored runs come the
+stalled minutes of 33 episodes (those with whole silent minutes shortened to
+the others), each session's share of late `markPrice` messages, taken as its
+loss, the demand of depth, and the median life of a connection (78 s, so
+that some live for a few ticks only). Assumed are 1 400 B a segment, 240 ms
+round trip, bursts of one second, loss that depth and both pings share, and
+2 % of the ticks missing; a target gets 298 pings a minute. What arrives out
+of order follows from the loss, segment by segment. Each episode is drawn
+with four seeds. *Network* before and after N4, of the episodes drawn:
+
+| Session, loss in its stalled minutes | Loss without bursts | Bursts losing 10 % | Bursts losing 30 % |
+|---|---|---|---|
+| s3, 6.07 % | 52 → 52 of 52 | 52 → 52 | 52 → 52 |
+| s4, 3.31 % | 20 → 20 of 20 | 20 → 20 | 19 → 19 |
+| s1r, 1.44 % | 20 → 20 of 20 | 20 → 20 | 8 → 15 |
+| s2r, 0.98 % | 40 → 40 of 40 | 27 → 27 | 2 → 11 |
+
+Together 332 → 348 of 396; every other one ends *undetermined*, none as
+another class. The counts are asserted in the test, so a change of the rule
+that moves them shows. How bursty October's loss was is not known.
+
 ### D8. What ends undetermined
 
 Known ways, so that a session without a class surprises nobody. None of
@@ -246,6 +331,17 @@ them is a reason to loosen the rule.
 - One host signal anywhere in a long episode of loss, or the other way
   round. The longest October episode had 189 stalled minutes, and two ticks
   with 32 KiB unread are enough.
+- Loss that is mild and comes in heavy bursts: too few segments out of order,
+  or too few pings lost in a short episode (D7, the lower right of the
+  model). An episode of three stalled minutes or fewer has no place, and so
+  no N4 either.
+- An out-of-order share of 5 % or more that is less than 5 % over the usual:
+  N1 refuses it, and N4 ends at 5 %.
+- Any drop over the usual share beside a small loss, and more drops beside a
+  large one (D5). A host whose steady drops scatter from minute to minute
+  is hit by this too.
+- A loss on the uplink while the host drops at its softnet or uplink
+  counters, and a stall by such drops alone: they are no host signal.
 - A cause that changes within an episode, or misses two stalled minutes in
   a row.
 - Pings lost for a reason of their own beside a host stall.
@@ -276,9 +372,14 @@ them is a reason to loosen the rule.
   queue that holds the depth connection alone shows only in that
   connection's round trip, which gets a sample when the capture sends
   something, about every 30 s; one that adds less than 200 ms to it, or
-  ends before a sample, is not seen. Drops are counted for the whole host,
-  so drops of another socket in the same minutes as a loss on the path can
-  still pass for its cause when they are many enough (D5). A tunnel hides
+  ends before a sample, is not seen. Socket drops are counted for the whole
+  host. Drops at another socket, 1 % of depth's segments or more, beside a
+  loss on the path that hits large segments alone (no ping lost) and puts no
+  more than eight out of order for each drop, look exactly like drops of
+  depth and end as "host". No counter of `ss` tells them apart, and asking
+  for more would leave no "host" by drops at all. The same goes for a
+  sender that is late all the time while the reader is behind for half of
+  each minute. A tunnel hides
   the type of the uplink below it. The thresholds were tried on one test
   link.
 - After the first capture any change of the rule goes into this ADR with

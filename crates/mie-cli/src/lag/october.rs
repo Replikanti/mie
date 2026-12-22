@@ -20,7 +20,6 @@ use super::connections::Connections;
 use super::evidence::{Evidence, by_minute};
 use serde_json::json;
 use std::fmt::Write as _;
-use std::io::Write as _;
 
 /// The session's name, its loss in stalled and in other minutes (percent),
 /// its segments a second, and the stalled minutes of its episodes, whole
@@ -45,6 +44,9 @@ const BURSTS: [f64; 3] = [0.0, 10.0, 30.0];
 const SEEDS: u64 = 4;
 /// Minutes without a stall before each episode.
 const BEFORE: usize = 6;
+
+/// What `ping -i 0.2` really sends in a minute.
+const PINGS: usize = 298;
 
 const RTT_MS: f64 = 240.0;
 const TIMEOUT_MS: f64 = RTT_MS + 200.0;
@@ -207,8 +209,8 @@ fn episode(session: &Session, minutes: usize, burst: f64, seed: u64) -> super::c
     }
     for (target, rtt) in [("near", 20), ("far", 240)] {
         writeln!(text, "0\tprobe\t{target}\tstart").unwrap();
-        for number in 0..(BEFORE + minutes) * 300 {
-            let sent = number * 200;
+        for number in 0..(BEFORE + minutes) * PINGS {
+            let sent = number * 60_000 / PINGS;
             if !random.happens(lost(sent as f64)) {
                 let (at, sequence) = (sent + rtt, (number + 1) % 65_536);
                 writeln!(text, "{at}\tprobe\t{target}\t{sequence}\t{rtt}000").unwrap();
@@ -280,18 +282,14 @@ fn most_october_episodes_end_as_the_network() {
             .collect();
         rows.into_iter().map(|row| row.join().unwrap()).collect()
     });
-    // Past the capture of the test harness, so that the log of a green run
-    // has the figures too.
-    let mut lines = String::new();
-    for (session, row) in SESSIONS.iter().zip(&table) {
-        for (burst, share) in BURSTS.iter().zip(row) {
-            writeln!(
-                lines,
-                "october model: {} bursts {burst} %: {share:?}",
-                session.0
-            )
-            .unwrap();
-        }
-    }
-    std::io::stderr().write_all(lines.as_bytes()).unwrap();
+    // How many of 52, 20, 20 and 40, as ADR-069 D7 has them. N4 alone finds
+    // 7 of the third row and 9 of the last.
+    let network: Vec<_> = table.iter().map(|row| row.map(|s| s.network)).collect();
+    assert_eq!(
+        network,
+        [[52, 52, 52], [20, 20, 19], [20, 20, 15], [40, 27, 11]],
+        "{table:?}"
+    );
+    let confirmed: Vec<_> = table.iter().map(|row| row.map(|s| s.confirmed)).collect();
+    assert_eq!(confirmed, [[0; 3], [0; 3], [0, 0, 7], [0, 0, 9]]);
 }
