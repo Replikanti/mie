@@ -63,12 +63,11 @@ USAGE:
         last seal pass prints n unknown when it has no record, and is never
         stalled.
         The streams are those each run journaled, not the configuration's.
-        Every EPISODE of two stalled minutes or more also gets a CLASS row:
-        host, network (with the place on it), exchange or undetermined, and
-        why (ADR-069). It needs --evidence, once per file that
-        tools/capture-evidence.sh wrote beside the runs of the window;
-        without the evidence, or where it is incomplete or contradicts
-        itself, the class is undetermined. With files, EVIDENCE rows give
+        With --evidence, once per file that tools/capture-evidence.sh wrote
+        beside the runs of the window, every EPISODE of two stalled minutes
+        or more also gets a CLASS row: host, network (with the place on it),
+        exchange or undetermined, and why (ADR-069). Where the evidence is
+        incomplete or contradicts itself it is undetermined. EVIDENCE rows give
         what was sampled per minute, and one COVERAGE row the minutes that
         have both depth records and complete evidence.
         Reads only, and prints no path. Exits 0; 1, with a FAIL: <reason>

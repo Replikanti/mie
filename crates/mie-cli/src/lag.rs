@@ -59,12 +59,11 @@
 //! `SESSION` row, each kind after a `#` header line that names its columns.
 //! It holds no path, so it can be posted.
 //!
-//! **Classes** (ADR-069). Every episode also gets a `CLASS` row: `host`,
-//! `network`, `exchange` or `undetermined`, with the reasons. The class
-//! needs the evidence files `tools/capture-evidence.sh` wrote beside the
-//! capture; without them it is always undetermined. With them the report
-//! also prints one `EVIDENCE` row per minute sampled and one `COVERAGE` row.
-//! The rows above do not depend on the evidence.
+//! **Classes** (ADR-069). With the evidence files `tools/capture-evidence.sh`
+//! wrote beside the capture, every episode also gets a `CLASS` row: `host`,
+//! `network`, `exchange` or `undetermined`, with the reasons, after one
+//! `EVIDENCE` row per minute sampled and one `COVERAGE` row. The rows above
+//! do not depend on the evidence, and without it they are all there is.
 //!
 //! The journal is read as `capture-report` reads it (ADR-068, *Reader
 //! verdicts*): this is a report, not a recompute, so it is not gated on the
@@ -197,11 +196,13 @@ pub fn run(
         series
             .write(&runs.join(","), from_ms, to_ms, out)
             .map_err(io)?;
-        let connections = Connections::read(&journal, &spans);
-        let window = (from_ms, to_ms);
-        judge::Judged::new(&series, &evidence, &connections, &arrivals, window)
-            .write(out)
-            .map_err(io)?;
+        if !evidence.is_empty() {
+            let connections = Connections::read(&journal, &spans);
+            let window = (from_ms, to_ms);
+            judge::Judged::new(&series, &evidence, &connections, &arrivals, window)
+                .write(out)
+                .map_err(io)?;
+        }
     }
     for problem in &problems {
         writeln!(out, "FAIL: {problem}").map_err(io)?;

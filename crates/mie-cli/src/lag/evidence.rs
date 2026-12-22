@@ -27,6 +27,11 @@ const TICK_MS: i64 = 1_000;
 /// The time between two echo requests.
 const PING_MS: i64 = 200;
 
+/// The most echo requests between two ticks around a pause: those of the
+/// tick's second in which the pause can begin, and one after it. More were
+/// sent while nothing arrived, so the host was running and the path was not.
+const PAUSE_PINGS: i64 = TICK_MS / PING_MS + 1;
+
 /// A request is lost when no reply came for this long; younger requests of
 /// a ping that fell silent are not judged.
 const REPLY_MS: i64 = 5_000;
@@ -118,8 +123,11 @@ pub(super) struct Minute {
     pub(super) last_receive_ms: Option<u64>,
     /// The smoothed RTT of the depth connection at every tick.
     pub(super) rtts_us: Vec<u64>,
-    /// The longest pause the capture confirms: nothing was received either.
+    /// The longest pause the capture and the pings confirm: nothing was
+    /// received either, and no ping sent.
     pub(super) pause_ms: Option<i64>,
+    /// Seconds inside confirmed pauses.
+    pub(super) paused: u64,
     /// Pauses of the script alone.
     pub(super) refuted_pauses: u64,
     /// UTC minus uptime, smallest and largest.
@@ -139,9 +147,10 @@ pub(super) struct Minute {
     pub(super) wide: bool,
     /// From the series: `markPrice` messages, and their p99 lag.
     pub(super) mark: Option<(u64, i64)>,
-    /// From the series: depth messages, and the longest time between two of
-    /// them that touches the minute.
+    /// From the series: depth messages, their median lag, and the longest
+    /// time between two of them that touches the minute.
     pub(super) depth_messages: u64,
+    pub(super) depth_p50_ms: Option<i64>,
     pub(super) depth_gap_ms: Option<i64>,
 }
 
@@ -151,6 +160,7 @@ impl Minute {
     pub(super) fn add(&mut self, other: &Self) {
         self.seconds += other.seconds;
         self.sampled += other.sampled;
+        self.paused += other.paused;
         self.segments += other.segments;
         self.bytes += other.bytes;
         self.out_of_order += other.out_of_order;
@@ -474,6 +484,8 @@ pub(super) fn by_minute(
     // Seconds of a complete tick; those of a tick with the depth socket.
     let mut seconds: BTreeSet<i64> = BTreeSet::new();
     let mut sampled: BTreeSet<i64> = BTreeSet::new();
+    // Seconds inside a confirmed pause.
+    let mut stood: BTreeSet<i64> = BTreeSet::new();
     let mut alive: Vec<i64> = arrivals.to_vec();
     for file in files {
         alive.extend(&file.replies_at);
@@ -501,7 +513,14 @@ pub(super) fn by_minute(
             if gap.is_some_and(|gap| gap >= PAUSE_MS) {
                 let gap = gap.unwrap_or_default();
                 let up = |tick: &Tick| depth.at(tick.at) != Depth::Unknown;
-                let paused = up(a) && up(b) && longest_silence(&alive, a.at, b.at) >= gap - TICK_MS;
+                // A blackout silences messages and replies as a pause does,
+                // but the pings go on: their numbers say so afterwards.
+                let sent_on = file.requests.iter().any(|requests| {
+                    let between = |r: &&Request| a.at < r.sent_at && r.sent_at < b.at;
+                    requests.iter().filter(between).count() as i64 > PAUSE_PINGS
+                });
+                let silent = longest_silence(&alive, a.at, b.at) >= gap - TICK_MS;
+                let paused = up(a) && up(b) && silent && !sent_on;
                 for minute in a.at.div_euclid(super::MINUTE_MS)..=b.at.div_euclid(super::MINUTE_MS)
                 {
                     let minute = minutes.0.entry(minute).or_default();
@@ -514,7 +533,7 @@ pub(super) fn by_minute(
                 if !paused {
                     continue;
                 }
-                seconds.extend(a.at.div_euclid(TICK_MS) + 1..b.at.div_euclid(TICK_MS));
+                stood.extend(a.at.div_euclid(TICK_MS) + 1..b.at.div_euclid(TICK_MS));
             }
             let (from, to) = (a.depth(depth), b.depth(depth));
             minutes.at(b.at).changes(a, b);
@@ -542,8 +561,11 @@ pub(super) fn by_minute(
             }
         }
     }
-    for second in seconds {
+    for second in seconds.union(&stood) {
         minutes.at(second * TICK_MS).seconds += 1;
+    }
+    for second in stood.difference(&seconds) {
+        minutes.at(second * TICK_MS).paused += 1;
     }
     for second in sampled {
         minutes.at(second * TICK_MS).sampled += 1;
@@ -892,6 +914,27 @@ mod tests {
         .concat();
         let minute = minutes(&lines)[&0].clone();
         assert_eq!((minute.pause_ms, minute.refuted_pauses), (None, 1));
+        // Replies sent up to 9.8 s, and again from 17.95 s on. A path that
+        // was dark in between lost 40 requests: the host was running.
+        let resumed = |number: i64| {
+            let replies: String = (1..=50)
+                .map(|seq| (seq, (seq - 1) * 200))
+                .chain((0..20).map(|i| (number + i, 17_950 + i * 200)))
+                .map(|(seq, sent)| format!("{}\tprobe\tnear\t{seq}\t20000\n", sent + 20))
+                .collect();
+            let lines = [
+                tick(10_020, (0, 0, 1)),
+                tick(18_020, (0, 0, 2)),
+                format!("0\tprobe\tnear\tstart\n{replies}"),
+            ];
+            let minute = minutes(&lines.concat())[&0].clone();
+            (minute.pause_ms, minute.paused, minute.refuted_pauses)
+        };
+        assert_eq!(resumed(91), (None, 0, 1));
+        // The ping stood still as well: the next number follows, or some
+        // that were under way got lost.
+        assert_eq!(resumed(51), (Some(8_000), 7, 0));
+        assert_eq!(resumed(55), (Some(8_000), 7, 0));
         // A pause across a minute's edge is one of both minutes.
         let lines = [tick(58_020, (0, 0, 1)), tick(68_020, (0, 0, 2))].concat();
         let both = minutes(&lines);

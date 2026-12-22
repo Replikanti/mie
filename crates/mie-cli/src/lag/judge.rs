@@ -98,6 +98,7 @@ impl<'a> Judged<'a> {
             wide: mark.is_some_and(wide),
             mark: mark.and_then(|cell| Some((cell.n, percentile(&cell.lags, 99)?))),
             depth_messages: depth.n,
+            depth_p50_ms: percentile(&depth.lags, 50),
             depth_gap_ms: self.gaps.get(&minute).copied(),
             ..self.sampled.get(&minute).cloned().unwrap_or_default()
         }
@@ -134,19 +135,16 @@ impl<'a> Judged<'a> {
         })
     }
 
-    /// Writes the `EVIDENCE` rows and the `COVERAGE` row when there are
-    /// files, and one `CLASS` row per episode of two stalled minutes or
-    /// more.
+    /// Writes the `EVIDENCE` rows, the `COVERAGE` row, and one `CLASS` row
+    /// per episode of two stalled minutes or more.
     pub(super) fn write(&self, out: &mut dyn Write) -> std::io::Result<()> {
         let depth = self.series.index_of(BinanceStream::Depth);
         let stalled = self.series.minutes_where(depth, stalled);
         let unknown = self.series.minutes_where(depth, Cell::unknown);
         let episodes = episodes(&stalled, &unknown);
         let usual = self.usual(&episodes);
-        if !self.files.is_empty() {
-            self.write_minutes(out)?;
-            self.write_coverage(&usual, out)?;
-        }
+        self.write_minutes(out)?;
+        self.write_coverage(&usual, out)?;
         writeln!(
             out,
             "#CLASS\tfirst_minute_ms\tfirst_minute_utc\tlast_minute_utc\tclass\tplace\treasons"
@@ -183,7 +181,7 @@ impl<'a> Judged<'a> {
             out,
             "#EVIDENCE\tminute_ms\tminute_utc\tseconds\tdepth_seconds\tunread_max_bytes\t\
              unread\tsegments\tout_of_order\tout_of_order_pct\tdepth_silence_max_ms\tdepth_message_gap_max_ms\t\
-             depth_rtt_p50_ms\tdepth_run_delay_ms\tpause_ms\tscript_gaps\tclock_moved_ms\t\
+             depth_rtt_p50_ms\tdepth_rtt_max_ms\tdepth_run_delay_ms\tpause_ms\tscript_gaps\tclock_moved_ms\t\
              local_drops\tuplink_drops\tuplink\tuplink_down\tnear_sent\tnear_lost\t\
              near_rtt_p50_ms\tfar_sent\tfar_lost\tfar_rtt_p50_ms"
         )?;
@@ -195,7 +193,7 @@ impl<'a> Judged<'a> {
             });
             write!(
                 out,
-                "EVIDENCE\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "EVIDENCE\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 minute * MINUTE_MS,
                 minute_utc(*minute),
                 seen.seconds,
@@ -208,6 +206,7 @@ impl<'a> Judged<'a> {
                 or_dash(seen.last_receive_ms),
                 or_dash(self.gaps.get(minute)),
                 ms(&seen.rtts_us),
+                or_dash(seen.rtts_us.iter().max().map(|us| us / 1_000)),
                 seen.depth_delay_ns / 1_000_000,
                 or_dash(seen.pause_ms),
                 seen.refuted_pauses,

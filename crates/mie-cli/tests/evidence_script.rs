@@ -174,8 +174,8 @@ fn script_samples_unread_socket() {
     };
     assert!(sum(2) >= 3 && sum(3) == sum(2), "{report}");
     assert!(sum(4) >= 32_768 && sum(5) >= 1, "{report}");
-    assert!(sum(20) >= 10 && sum(21) == 0, "near: {report}");
-    assert!(sum(23) >= 10 && sum(24) == 0, "far: {report}");
+    assert!(sum(21) >= 10 && sum(22) == 0, "near: {report}");
+    assert!(sum(24) >= 10 && sum(25) == 0, "far: {report}");
 }
 
 /// `ss` leaves a zero counter out, and prints no counter at all when it
