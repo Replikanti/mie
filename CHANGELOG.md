@@ -21,11 +21,12 @@ is marked **Breaking:** under `Changed`. Releases are cut as described in
   running) a minute whose records may never have reached the store is
   printed as `unknown`, not as a stall. The output is TSV without a path in
   it, the command only reads, and it works on every stored live run. An
-  addendum to ADR-032 corrects two statements about the October sessions of #99. Not every stream was
-  late as a whole: in 477 of the 480 stalled minutes with depth data the
-  medians of `markPrice` and `kline_1m` stayed normal, although in 305 of
-  the 480 at least one other stream also had a p99 of 1 s or more (80 of
-  the 1,140 other minutes). And the US sessions covered about 33.5 h, not
+  addendum to ADR-032 corrects two statements about the October sessions of
+  #99. The streams were not all late alike: in the 480 stalled minutes with
+  depth data the depth median was 1 s or more in 237, while the medians of
+  `markPrice` and `kline_1m` stayed normal in 477, although in 305 at least
+  one other stream also had a p99 of 1 s or more (80 of the 1,140 other
+  minutes). And the US sessions covered about 33.5 h, not
   34.9 h. The 2000 ms hold-back is unchanged.
 
 - **A per-line check in the capture journal (part of #224, ADR-066).** Every line `mie ingest` writes ends with one more member,

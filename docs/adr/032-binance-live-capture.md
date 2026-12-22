@@ -710,8 +710,9 @@ push time `E`; the 2026-12-11 addendum subtracted `event_time`, which is
 Section c of the 2026-12-11 addendum says that in the October sessions
 "every stream reached the host late at the same time", and speaks of "a
 stall in which every connection stops". That is too strong for most stalled
-minutes: only depth was late as a whole. A minute is stalled when its depth lag has a p99 of 1 s or more,
-or when no depth message arrived in it. The four October sessions have 570
+minutes: depth was hit far more often and harder than the others. A minute
+is stalled when its depth lag has a p99 of 1 s or more, or when no depth
+message arrived in it. The four October sessions have 570
 stalled minutes (all counts measured):
 
 - **480 with depth messages.** In 477 of them the median lag of the minute
@@ -719,7 +720,10 @@ stalled minutes (all counts measured):
   350 ms). The other three are 2026-10-14 13:42 UTC, an outage of the
   whole path of about a minute, 2026-10-14 19:13 UTC, and 2026-10-15
   16:09 UTC, where only the `kline_1m` median was over its bound, at
-  351 ms. `aggTrade` had a median above 1 s in 27 of the 480.
+  351 ms. The median itself was 1 s or more on depth in 237 of the 480, on
+  `aggTrade` in 27, and on `markPrice` and `kline_1m` in one each. In 207
+  of the 480 the depth median was still below 250 ms, so there only its
+  tail was late.
   The other streams were not undisturbed, though. By depth's own bound, a
   p99 of 1 s or more, at least one of them was over it in 305 of the 480
   minutes (`kline_1m` 220, `aggTrade` 209, `markPrice` 97), against 80 of
@@ -738,9 +742,9 @@ diffs of that session the lag has a p99 of 37.1 s, and 26 % of them
 (63 962 by `E`; 63 966 by `T`, as the #99 replay harness counted) are over
 2 s late (measured).
 
-**The cause stays open.** Depth lagged persistently, while the typical
-message of `markPrice` and `kline_1m` came on time and only their tails were
-late. That fits packet loss on a path all connections share, which holds
+**The cause stays open.** In half of the stalled minutes the typical depth
+message was 1 s late or more, while the typical message of `markPrice` and
+`kline_1m` came on time and only their tails were late. That fits packet loss on a path all connections share, which holds
 back the one that carries the most data (inferred). Where on the path is
 not known, and no socket data was kept in October. #236 tracks it.
 
