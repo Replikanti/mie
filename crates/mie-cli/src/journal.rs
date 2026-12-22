@@ -2358,6 +2358,23 @@ mod tests {
         read_runs(&single_root(path), "binance-um").map(|read| read.runs)
     }
 
+    /// `capture-lag` maps the sockets of the evidence by this value
+    /// (ADR-069).
+    #[test]
+    fn a_connected_line_names_the_local_port() {
+        let connected = |local_port| {
+            describe(&CaptureEvent::Connected {
+                stream: BinanceStream::Depth,
+                session_id: "A/depth/1".into(),
+                local_port,
+            })
+        };
+        let (kind, line) = connected(Some(50_001));
+        assert_eq!(kind, "connected");
+        assert_eq!(line["local_port"], json!(50_001));
+        assert_eq!(connected(None).1.get("local_port"), Some(&Value::Null));
+    }
+
     #[test]
     fn runs_join_their_start_and_end_and_crashes_have_no_end() {
         let runs = read(&[

@@ -782,23 +782,43 @@ const PORT: u16 = 50_001;
 const MINUTES: i64 = 10;
 const STALLED: std::ops::Range<i64> = 4..8;
 
-/// Depth ten times and `markPrice` once a second; depth 2 s late in the
-/// stalled minutes.
+/// Depth 2 s late in the stalled minutes, `markPrice` on time.
 fn stalled_capture() -> Vec<(i64, RawLine)> {
-    let mut records = Vec::new();
-    for second in 0..MINUTES * 60 {
-        let at = T0 + second * 1_000;
-        let lag = if STALLED.contains(&(second / 60)) {
+    capture(MINUTES, |minute, _| {
+        let depth = if STALLED.contains(&minute) {
             2_000
         } else {
             100
         };
+        (depth, 120)
+    })
+}
+
+/// Depth ten times and `markPrice` once a second, with the lags `lags`
+/// gives for a minute and a second.
+fn capture(minutes: i64, mut lags: impl FnMut(i64, i64) -> (i64, i64)) -> Vec<(i64, RawLine)> {
+    let mut records = Vec::new();
+    for second in 0..minutes * 60 {
+        let at = T0 + second * 1_000;
+        let (depth, mark) = lags(second / 60, second % 60);
         for i in 0..10 {
-            records.push(message(RUN, "depth", at + i * 100 + 50, lag));
+            records.push(message(RUN, "depth", at + i * 100 + 50, depth));
         }
-        records.push(message(RUN, "markPrice", at + 500, 120));
+        records.push(message(RUN, "markPrice", at + 500, mark));
     }
     records
+}
+
+/// Holds what arrives in `held` ms of every stalled minute back until its
+/// end; depth alone, or every stream.
+fn hold(records: &mut [(i64, RawLine)], held: std::ops::Range<i64>, depth_alone: bool) {
+    for (at, line) in records {
+        let (minute, ms) = ((*at - T0).div_euclid(MIN), (*at - T0).rem_euclid(MIN));
+        let concerned = !depth_alone || line.stream == "depth";
+        if concerned && STALLED.contains(&minute) && held.contains(&ms) {
+            *at += held.end - ms;
+        }
+    }
 }
 
 fn connected(at_ms: i64, stream: &str, port: Value) -> Value {
@@ -823,27 +843,50 @@ struct Second {
     recvq: u64,
     out_of_order: u64,
     others: Vec<(u16, u64)>,
-    near_lost: bool,
+    /// The smoothed RTT of the depth connection.
+    rtt_ms: i64,
+    /// Packets the host dropped.
+    drops: u64,
+    /// How many of the five pings to each target were lost, and the round
+    /// trip of the others.
+    near_lost: i64,
+    far_lost: i64,
+    near_rtt_ms: i64,
+    far_rtt_ms: i64,
+    /// The script was awake, and the pings were.
     ticked: bool,
+    pinged: bool,
 }
 
 /// The evidence file of the fixtures' run, each second changed by `change`,
 /// which gets the minute and the second.
-fn evidence(change: impl Fn(i64, i64, &mut Second)) -> String {
+fn evidence(change: impl FnMut(i64, i64, &mut Second)) -> String {
+    evidence_of(MINUTES, change)
+}
+
+fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> String {
     let mut text = format!("#mie-evidence 1\n{T0}\tprobe\tnear\tstart\n{T0}\tprobe\tfar\tstart\n");
     let mut totals: BTreeMap<u16, u64> = BTreeMap::new();
-    for second in 0..MINUTES * 60 {
+    let (mut drops, mut sequence) = (5, 0);
+    for second in 0..minutes * 60 {
         let mut seen = Second {
             port: PORT,
             recvq: 0,
             out_of_order: 0,
             others: vec![(PORT + 1, 0)],
-            near_lost: false,
+            rtt_ms: 240,
+            drops: 0,
+            near_lost: 0,
+            far_lost: 0,
+            near_rtt_ms: 20,
+            far_rtt_ms: 240,
             ticked: true,
+            pinged: true,
         };
         change(second / 60, second % 60, &mut seen);
         let at = T0 + second * 1_000 + 20;
         seen.others.push((seen.port, seen.out_of_order));
+        drops += seen.drops;
         for (port, out_of_order) in &seen.others {
             let total = totals.entry(*port).or_default();
             *total += out_of_order;
@@ -851,26 +894,32 @@ fn evidence(change: impl Fn(i64, i64, &mut Second)) -> String {
             let segments = 30 * (second + 1);
             if seen.ticked {
                 text += &format!(
-                    "{at}\tsock\t{port}\t{recvq}\t{total}\t{segments}\t{}\t40\t240000\n",
-                    segments * 1_000
+                    "{at}\tsock\t{port}\t{recvq}\t{total}\t{segments}\t{}\t40\t{}\n",
+                    segments * 1_000,
+                    seen.rtt_ms * 1_000
                 );
             }
         }
         if seen.ticked {
             text += &format!(
                 "{at}\tthr\tmie-depth\t{}\t1\n{at}\tlink\t1\tmobile\t1\n\
-                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t5\t0\t1\t1\t0\t9\t{}\n",
+                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t{drops}\t0\t1\t1\t0\t9\t{}\n",
                 second * 1_000_000,
                 second * 1_000 + 9_000,
                 seen.others.len()
             );
         }
-        for i in 0..5 {
-            let (sequence, sent_at) = (second * 5 + i + 1, T0 + second * 1_000 + i * 200);
-            if !seen.near_lost {
-                text += &format!("{}\tprobe\tnear\t{sequence}\t20000\n", sent_at + 20);
+        for i in (0..5).filter(|_| seen.pinged) {
+            sequence += 1;
+            for (target, lost, rtt_ms) in [
+                ("near", seen.near_lost, seen.near_rtt_ms),
+                ("far", seen.far_lost, seen.far_rtt_ms),
+            ] {
+                if i >= lost {
+                    let at = T0 + second * 1_000 + i * 200 + rtt_ms;
+                    text += &format!("{at}\tprobe\t{target}\t{sequence}\t{rtt_ms}000\n");
+                }
             }
-            text += &format!("{}\tprobe\tfar\t{sequence}\t240000\n", sent_at + 240);
         }
     }
     text
@@ -882,6 +931,7 @@ fn quiet(_: i64, _: i64, _: &mut Second) {}
 struct Fixture {
     dir: TempDir,
     config: IngestConfig,
+    minutes: i64,
 }
 
 impl Fixture {
@@ -889,7 +939,11 @@ impl Fixture {
         let dir = TempDir::new(tag);
         let config = config(dir.path());
         write(&config, records, journal);
-        Self { dir, config }
+        Self {
+            dir,
+            config,
+            minutes: MINUTES,
+        }
     }
 
     fn stalled(tag: &str) -> Self {
@@ -905,7 +959,7 @@ impl Fixture {
     /// The report with one evidence file.
     fn report(&self, text: &str) -> String {
         let file = self.file("evidence.tsv", text);
-        let (pass, out) = with_evidence(&self.config, T0, T0 + MINUTES * MIN, &[file]);
+        let (pass, out) = with_evidence(&self.config, T0, T0 + self.minutes * MIN, &[file]);
         assert!(pass, "{out}");
         out
     }
@@ -942,7 +996,11 @@ fn a_stall_is_classified_from_its_evidence() {
     // pings lost.
     let network = evidence(|minute, second, seen| {
         seen.out_of_order = if inside(minute) { 6 } else { 0 };
-        seen.near_lost = inside(minute) && second % 20 == 0;
+        seen.near_lost = if inside(minute) && second % 20 == 0 {
+            5
+        } else {
+            0
+        };
     });
     let network = fixture.report(&network);
     assert_eq!(
@@ -1013,11 +1071,23 @@ fn a_stall_is_classified_from_its_evidence() {
         assert_eq!(series(report), series(&bare));
         assert!(!report.contains(&fixture.dir.path().display().to_string()));
     }
-    // Without evidence there is no guess.
-    let class = only_class(&bare);
+}
+
+/// Without `--evidence` the report is what it was before there was any.
+#[test]
+fn without_evidence_the_output_is_the_series_alone() {
+    let fixture = Fixture::stalled("lag-bare");
+    let (pass, bare) = capture_lag(&fixture.config, T0, T0 + MINUTES * MIN);
+    assert!(pass, "{bare}");
+    assert_eq!(rows(&bare, "EPISODE").len(), 1);
+    for line in bare.lines() {
+        let kind = line.trim_start_matches('#').split('\t').next().unwrap();
+        assert!(["LAG", "EPISODE", "SESSION"].contains(&kind), "{line}");
+    }
+    // With a file that says nothing there is a class, and no guess.
+    let class = fixture.class("#mie-evidence 1\n");
     assert_eq!(class["class"], "undetermined");
     assert!(class["reasons"].contains("no evidence"), "{class:?}");
-    assert!(!bare.contains("EVIDENCE"), "{bare}");
 }
 
 #[test]
@@ -1028,7 +1098,8 @@ fn a_short_stall_has_no_class() {
     ];
     let journal = [start(RUN, T0, &["depth"]), end(RUN, T0 + 2 * MIN)];
     let fixture = Fixture::new("lag-short", records, &journal);
-    let (_, text) = capture_lag(&fixture.config, T0, T0 + 2 * MIN);
+    let file = fixture.file("empty.tsv", "#mie-evidence 1\n");
+    let (_, text) = with_evidence(&fixture.config, T0, T0 + 2 * MIN, &[file]);
     assert_eq!(rows(&text, "EPISODE").len(), 1);
     assert!(rows(&text, "CLASS").is_empty(), "{text}");
 }
@@ -1203,13 +1274,7 @@ fn missing_evidence_is_never_the_exchange() {
     // minute, and then all of it at once, as after a blackout of this one
     // connection. The other connection and the pings show nothing.
     let mut records = stalled_capture();
-    for (at, line) in &mut records {
-        let (minute, ms) = ((*at - T0).div_euclid(MIN), (*at - T0).rem_euclid(MIN));
-        let silent = STALLED.contains(&minute) && (20_000..28_000).contains(&ms);
-        if silent && line.stream == "depth" {
-            *at += 28_000 - ms;
-        }
-    }
+    hold(&mut records, 20_000..28_000, true);
     let held = judged("lag-held", records, &stalled_journal());
     assert_eq!(held, "undetermined");
     // A minute without any depth message although segments arrived.
@@ -1300,4 +1365,311 @@ fn a_restart_has_one_evidence_file_per_run() {
     let other = fixture.file("c.tsv", "#mie-evidence 2\n");
     assert!(refused(&[other]).contains("the first line is not"));
     assert!(refused(&[fixture.dir.path().join("none.tsv")]).contains("none.tsv"));
+}
+
+/// The class and place of a stalled capture with this evidence.
+fn judged(tag: &str, change: impl FnMut(i64, i64, &mut Second)) -> (String, String) {
+    let class = Fixture::stalled(tag).class(&evidence(change));
+    (class["class"].clone(), class["place"].clone())
+}
+
+fn stalls(minute: i64) -> bool {
+    STALLED.contains(&minute)
+}
+
+/// Six of 30 segments out of order: what 3 % of loss leaves.
+const LOSSY: u64 = 6;
+
+/// A queue on the way to the near target loses no ping, and is no evidence
+/// of a cause behind that target.
+#[test]
+fn a_queue_is_placed_on_its_path() {
+    let near = judged("lag-near-queue", |minute, _, seen| {
+        if stalls(minute) {
+            (seen.near_rtt_ms, seen.far_rtt_ms) = (1_020, 1_240);
+        }
+    });
+    let local = "local-uplink-or-operator";
+    assert_eq!((near.0.as_str(), near.1.as_str()), ("network", local));
+    // Loss, and a queue that only the far target shows.
+    let far = judged("lag-far-queue", |minute, _, seen| {
+        if stalls(minute) {
+            (seen.out_of_order, seen.far_rtt_ms) = (LOSSY, 700);
+        }
+    });
+    assert_eq!((far.0.as_str(), far.1.as_str()), ("network", "transit"));
+    // Near replies late for less than half of each minute: not a queue for
+    // N3, and no clean path either.
+    let part = judged("lag-part-queue", |minute, second, seen| {
+        if stalls(minute) {
+            seen.out_of_order = LOSSY;
+            if second < 20 {
+                (seen.near_rtt_ms, seen.far_rtt_ms) = (420, 640);
+            }
+        }
+    });
+    let open = "undetermined";
+    assert_eq!((part.0.as_str(), part.1.as_str()), ("network", open));
+}
+
+/// Small pings that all come back do not say where large segments get lost:
+/// a radio link can drop these alone.
+#[test]
+fn loss_that_no_ping_shows_names_no_route() {
+    let place = judged("lag-large-loss", |minute, _, seen| {
+        seen.out_of_order = if stalls(minute) { LOSSY } else { 0 };
+    });
+    let unseen = "not-seen-by-pings";
+    assert_eq!((place.0.as_str(), place.1.as_str()), ("network", unseen));
+}
+
+/// Four silences of 0.96 s a minute: each is too short for a silence, and
+/// makes messages 1 s late all the same. A reader that stops does this, and
+/// a blackout of the depth connection.
+#[test]
+fn short_silences_are_not_the_exchange() {
+    let mut records = capture(MINUTES, |_, _| (250, 120));
+    for second in [10, 25, 40, 55] {
+        let from = second * 1_000 + 60;
+        hold(&mut records, from..from + 950, true);
+    }
+    let fixture = Fixture::new("lag-short-silences", records, &stalled_journal());
+    let report = fixture.report(&evidence(quiet));
+    assert_eq!(lag_row(&report, "depth", T0 + 4 * MIN)["p99_ms"], "1010");
+    assert_ne!(only_class(&report)["class"], "exchange", "{report}");
+}
+
+/// One second in which every round trip took a second longer.
+#[test]
+fn a_short_queue_is_not_the_exchange() {
+    let inside = |minute, second| stalls(minute) && second == 30;
+    let records = capture(MINUTES, |minute, second| {
+        (if inside(minute, second) { 1_500 } else { 100 }, 120)
+    });
+    let fixture = Fixture::new("lag-short-queue", records, &stalled_journal());
+    let class = fixture.class(&evidence(|minute, second, seen| {
+        if inside(minute, second) {
+            (seen.near_rtt_ms, seen.far_rtt_ms) = (1_200, 1_400);
+        }
+    }));
+    assert_ne!(class["class"], "exchange", "{class:?}");
+}
+
+/// 0.8 s more on every path for 29 s of each minute, `markPrice` just under
+/// its bound: the medians stay as usual.
+#[test]
+fn a_queue_of_half_a_minute_is_not_the_exchange() {
+    let inside = |minute, second| stalls(minute) && second < 29;
+    let records = capture(MINUTES, |minute, second| {
+        if inside(minute, second) {
+            (1_200, 980)
+        } else {
+            (100, 120)
+        }
+    });
+    let fixture = Fixture::new("lag-half-queue", records, &stalled_journal());
+    let class = fixture.class(&evidence(|minute, second, seen| {
+        if inside(minute, second) {
+            (seen.near_rtt_ms, seen.far_rtt_ms) = (820, 1_040);
+        }
+    }));
+    assert_ne!(class["class"], "exchange", "{class:?}");
+}
+
+/// A queue of 850 ms for the depth connection alone, over a stall of two
+/// minutes. The kernel takes an eighth of each new sample, one in 30 s.
+#[test]
+fn a_queue_for_depth_alone_is_not_the_exchange() {
+    let records = capture(MINUTES, |minute, _| {
+        (if (4..6).contains(&minute) { 1_100 } else { 100 }, 120)
+    });
+    let fixture = Fixture::new("lag-depth-queue", records, &stalled_journal());
+    let class = fixture.class(&evidence(|minute, second, seen| {
+        if (4..6).contains(&minute) {
+            let sample = (minute - 4) * 2 + second / 30;
+            seen.rtt_ms = [346, 439, 521, 592][sample as usize];
+        }
+    }));
+    assert_ne!(class["class"], "exchange", "{class:?}");
+}
+
+/// The near path is dark for 28 s of each minute, and the reader is behind
+/// at two ticks.
+#[test]
+fn lost_pings_speak_against_the_host() {
+    let (class, _) = judged("lag-host-dark", |minute, second, seen| {
+        if stalls(minute) {
+            seen.near_lost = if (10..38).contains(&second) { 5 } else { 0 };
+            seen.recvq = if (20..22).contains(&second) {
+                97_312
+            } else {
+                0
+            };
+        }
+    });
+    assert_eq!(class, "undetermined");
+}
+
+/// Nothing arrives for 10 s, and the script misses four ticks meanwhile. A
+/// host that stood still would not have sent the pings that got lost.
+#[test]
+fn a_blackout_is_no_pause_of_the_host() {
+    let mut records = stalled_capture();
+    hold(&mut records, 28_000..38_000, false);
+    let fixture = Fixture::new("lag-blackout", records, &stalled_journal());
+    let report = fixture.report(&evidence(|minute, second, seen| {
+        if stalls(minute) && (28..38).contains(&second) {
+            (seen.near_lost, seen.far_lost) = (5, 5);
+            seen.ticked = !(30..34).contains(&second);
+        }
+    }));
+    assert_eq!(only_class(&report)["class"], "undetermined", "{report}");
+    let minute = &rows(&report, "EVIDENCE")[4];
+    assert_eq!(pick(minute, &["pause_ms", "script_gaps"]), ["-", "1"]);
+}
+
+/// The same silence with the pings standing still as well: the host.
+#[test]
+fn a_pause_of_the_host_is_the_host() {
+    let mut records = stalled_capture();
+    hold(&mut records, 30_000..38_000, false);
+    let fixture = Fixture::new("lag-pause", records, &stalled_journal());
+    let report = fixture.report(&evidence(|minute, second, seen| {
+        if stalls(minute) && (30..38).contains(&second) {
+            seen.pinged = false;
+            seen.ticked = second == 30;
+        }
+    }));
+    assert_eq!(only_class(&report)["class"], "host", "{report}");
+    let minute = &rows(&report, "EVIDENCE")[4];
+    assert_eq!(pick(minute, &["pause_ms", "near_lost"]), ["8000", "0"]);
+}
+
+/// 20 packets a minute dropped somewhere on the host do not explain 300
+/// segments of depth out of order.
+#[test]
+fn unrelated_drops_do_not_make_a_host_stall() {
+    for (tag, near_lost) in [("lag-drops-lost", 5), ("lag-drops-clean", 0)] {
+        let (class, _) = judged(tag, |minute, second, seen| {
+            if stalls(minute) {
+                seen.out_of_order = 5;
+                seen.drops = u64::from(second % 3 == 0);
+                seen.near_lost = if second % 30 == 15 { near_lost } else { 0 };
+            }
+        });
+        assert_eq!(class, "undetermined", "{tag}");
+    }
+}
+
+/// The cause may lie in the minute before the episode, so that one must be
+/// as quiet as the stalled ones.
+#[test]
+fn the_minute_before_an_exchange_stall_is_quiet() {
+    let drops = judged("lag-before-drops", |minute, second, seen| {
+        seen.drops = u64::from(minute == 3 && second % 3 == 0);
+    });
+    let queue = judged("lag-before-queue", |minute, _, seen| {
+        if minute == 3 {
+            (seen.near_rtt_ms, seen.far_rtt_ms) = (420, 640);
+        }
+    });
+    let mark = |tag: &str, late: i64| {
+        let records = capture(MINUTES, |minute, second| {
+            let depth = if stalls(minute) { 2_000 } else { 100 };
+            (
+                depth,
+                if (minute, second) == (3, 40) {
+                    late
+                } else {
+                    120
+                },
+            )
+        });
+        let fixture = Fixture::new(tag, records, &stalled_journal());
+        fixture.class(&evidence(quiet))["class"].clone()
+    };
+    let classes = [
+        drops.0,
+        queue.0,
+        mark("lag-before-late", 1_000),
+        mark("lag-before-wide", 10_000),
+    ];
+    assert_eq!(classes, ["undetermined"; 4]);
+    assert_eq!(mark("lag-before-quiet", 999), "exchange");
+}
+
+/// The October sessions as far as they are known: 1 to 6 % of loss for
+/// twelve minutes, both targets losing pings, `markPrice` with late tails,
+/// and a depth connection that falls behind until the far side closes it,
+/// every 78 s, and comes back on a new port. The out-of-order share per loss
+/// is that of the test link (16 % at 2 %, 30 % at 7 %).
+#[test]
+fn an_october_stall_is_the_network() {
+    const LONG: i64 = 24;
+    let slow = 8..20_i64;
+    let first = slow.start * 60;
+    // The connection of a second: its number, and its age.
+    let connection = |second: i64| ((second - first) / 78, (second - first) % 78);
+    for permille in [10_u64, 20, 40, 60] {
+        let mut state = permille;
+        // The minimal standard generator: the same evidence every time.
+        let mut happens = move |permille: u64| {
+            state = state * 48_271 % 2_147_483_647;
+            state % 1_000 < permille
+        };
+        let mut records = capture(LONG, |minute, second| {
+            let (_, age) = connection(minute * 60 + second);
+            let behind = slow.contains(&minute);
+            let late = behind && happens(permille);
+            (
+                if behind { 200 + age * 375 } else { 150 },
+                if late { 640 + age * 5 } else { 120 },
+            )
+        });
+        let mut journal = vec![
+            start(RUN, T0, &["markPrice", "depth"]),
+            connected(T0 + 1, "depth", json!(PORT)),
+            connected(T0 + 2, "markPrice", json!(PORT + 1)),
+        ];
+        let port = |number: i64| PORT + 10 + u16::try_from(number).unwrap();
+        let mut downs = Vec::new();
+        for (number, second) in (first..slow.end * 60).step_by(78).enumerate() {
+            let closed = T0 + second * 1_000 + 300;
+            let mut line = connected(closed, "depth", Value::Null);
+            line["type"] = json!("disconnected");
+            journal.push(line);
+            let new = port(number as i64);
+            journal.push(connected(closed + 700, "depth", json!(new)));
+            downs.push(closed..closed + 700);
+        }
+        journal.push(end(RUN, T0 + LONG * MIN));
+        let down = |at: &i64| downs.iter().any(|down| down.contains(at));
+        records.retain(|(at, line)| line.stream != "depth" || !down(at));
+        let text = evidence_of(LONG, |minute, second, seen| {
+            let second = minute * 60 + second;
+            if second > first {
+                // `ss` finds the new socket one tick after the journal.
+                let known = (second - 2).max(first - 1);
+                seen.port = if known < first {
+                    PORT
+                } else {
+                    port(connection(known.min(slow.end * 60 - 1)).0)
+                };
+            }
+            if slow.contains(&minute) {
+                let mut count = |of: i64, permille| (0..of).filter(|_| happens(permille)).count();
+                seen.out_of_order = count(30, (8 * permille).min(300)) as u64;
+                seen.near_lost = count(5, permille) as i64;
+                seen.far_lost = count(5, permille) as i64;
+            }
+        });
+        let mut fixture = Fixture::new(&format!("lag-october-{permille}"), records, &journal);
+        fixture.minutes = LONG;
+        let class = fixture.class(&text);
+        assert_eq!(
+            pick(&class, &["class", "place"]),
+            ["network", "local-uplink-or-operator"],
+            "{permille}: {class:?}"
+        );
+    }
 }
