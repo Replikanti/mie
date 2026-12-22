@@ -283,13 +283,13 @@ fn most_october_episodes_end_as_the_network() {
         rows.into_iter().map(|row| row.join().unwrap()).collect()
     });
     // How many of 52, 20, 20 and 40, as ADR-069 D7 has them. N4 alone finds
-    // 7 of the third row and 9 of the last.
+    // 8 of the third row, and 2 and 12 of the last.
     let network: Vec<_> = table.iter().map(|row| row.map(|s| s.network)).collect();
     assert_eq!(
         network,
-        [[52, 52, 52], [20, 20, 19], [20, 20, 15], [40, 27, 11]],
+        [[52, 52, 52], [20, 20, 19], [20, 20, 16], [40, 29, 14]],
         "{table:?}"
     );
     let confirmed: Vec<_> = table.iter().map(|row| row.map(|s| s.confirmed)).collect();
-    assert_eq!(confirmed, [[0; 3], [0; 3], [0, 0, 7], [0, 0, 9]]);
+    assert_eq!(confirmed, [[0; 3], [0; 3], [0, 0, 8], [0, 2, 12]]);
 }

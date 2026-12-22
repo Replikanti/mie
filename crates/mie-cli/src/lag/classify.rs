@@ -1523,6 +1523,34 @@ mod tests {
         assert_eq!(judge(4, &usual_of(&lossy, 100), &n4), local);
     }
 
+    /// N1 asks for 5 % over the usual, so a share just above 5 % can miss it.
+    /// More loss never takes a class away that less loss had.
+    #[test]
+    fn more_loss_never_ends_undetermined() {
+        let mut lossy = clean();
+        lossy.out_of_order = 40;
+        let with = |ooo, lost, drops| {
+            let minutes = episode(4, |m| {
+                m.out_of_order = ooo;
+                m.link_drops = drops;
+                lose(&mut m.probes[0], lost);
+            });
+            let verdict = classify(&minutes, &usual_of(&lossy, 100));
+            (verdict.class, verdict.place)
+        };
+        // 2 % is usual: N4 from 3 % on, N1 from 7 % on.
+        assert_eq!(with(59, 6, 0), (Class::Undetermined, None));
+        for ooo in 60..=400 {
+            let local = (Class::Network, Some(Place::Local));
+            assert_eq!(with(ooo, 6, 0), local, "{ooo} of 2 000");
+        }
+        // Just above 5 % the other conditions of N4 stay.
+        assert_eq!(with(101, 0, 0), (Class::Undetermined, None));
+        assert_eq!(with(101, 6, 1), (Class::Undetermined, None));
+        assert_eq!(with(139, 0, 0), (Class::Undetermined, None));
+        assert_eq!(with(140, 0, 0).0, Class::Network);
+    }
+
     /// A near target that answers only so many pings loses a constant share,
     /// give or take chance: 80 of 1 200 here, and 9 of standard deviation.
     #[test]
