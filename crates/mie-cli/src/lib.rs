@@ -5,6 +5,9 @@
 //!   the raw Parquet store, driving the core through the live provider;
 //! - `mie capture-report --config <path> --from <ms> --to <ms>`
 //!   ([`report`]): verifies a capture window (the soak acceptance of #9);
+//! - `mie capture-lag --config <path> --from <ms> --to <ms>` ([`lag`]): the
+//!   per-minute receive lag of a capture window, with its delivery stalls
+//!   (#236);
 //! - `mie archive-import`, `mie archive-verify`, `mie archive-kline-check`
 //!   ([`archive`]): backfill from the Binance public data archive (#12);
 //! - `mie replay --config <path> --from … --to … [--source live|archive|history]`
@@ -45,6 +48,7 @@ pub mod equivalence;
 pub mod experiment;
 pub mod ingest;
 pub mod journal;
+pub mod lag;
 mod reconcile;
 pub mod replay;
 pub mod report;

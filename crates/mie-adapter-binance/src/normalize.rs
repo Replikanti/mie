@@ -113,6 +113,17 @@ pub fn record_time(stream: BinanceStream, payload: &[u8]) -> Option<EventTime> {
     primary.or(fields.event).map(EventTime::from_millis)
 }
 
+/// The time the exchange pushed a WebSocket message, its top-level `E`.
+///
+/// Receive time minus this is the delivery lag. [`record_time`] cannot
+/// measure it: a kline's ordering time is its bar's close time, up to a
+/// minute ahead of the push. `None` when `E` is absent or the payload is not
+/// JSON of the expected shape.
+pub fn push_time(payload: &[u8]) -> Option<EventTime> {
+    let fields: TimeFields = serde_json::from_slice(payload).ok()?;
+    fields.event.map(EventTime::from_millis)
+}
+
 /// Normalizes one payload of `stream` for `symbol`.
 ///
 /// `Ok(None)` is a valid message without a domain event: a kline whose bar
@@ -621,6 +632,36 @@ mod tests {
             })
         );
         assert_eq!(event.stream(), Stream::OpenInterest);
+    }
+
+    #[test]
+    fn push_time_is_the_top_level_event_time() {
+        let cases = [
+            (AGG, 1_791_269_849_801),
+            (MARK, 1_791_269_856_000),
+            (FORCE, 1_791_269_900_123),
+            // Not the bar's close time 1791269879999.
+            (KLINE_OPEN, 1_791_269_859_051),
+            (DEPTH, 1_791_399_961_205),
+        ];
+        for (payload, expected) in cases {
+            assert_eq!(
+                push_time(payload.as_bytes()),
+                Some(EventTime::from_millis(expected)),
+                "{payload}"
+            );
+        }
+        // No fallback to another time, and no panic on anything else.
+        for payload in [
+            OI,
+            r#"{"T":1791269849651}"#,
+            r#"{"E":"1791269849651"}"#,
+            "[]",
+            "not json",
+            "",
+        ] {
+            assert_eq!(push_time(payload.as_bytes()), None, "{payload}");
+        }
     }
 
     #[test]

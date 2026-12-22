@@ -12,6 +12,23 @@ is marked **Breaking:** under `Changed`. Releases are cut as described in
 
 ### Added
 
+- **`mie capture-lag`: the receive lag of a capture window per minute and
+  stream (part of #236).** Host receive time minus the exchange's push time
+  `E`, over the messages received in `[--from, --to)`: count, p50, p99, max,
+  messages over 400 ms, payload bytes. Stalled minutes (depth p99 of 1 s or
+  more, or a whole minute of a run without a depth record) are grouped into
+  episodes. In a run without a clean `run_end` (killed, failed, or still
+  running) a minute whose records may never have reached the store is
+  printed as `unknown`, not as a stall. The output is TSV without a path in
+  it, the command only reads, and it works on every stored live run. An
+  addendum to ADR-032 corrects two statements about the October sessions of
+  #99. The streams were not all late alike: in the 480 stalled minutes with
+  depth data the depth median was 1 s or more in 237, while the medians of
+  `markPrice` and `kline_1m` stayed normal in 477, although in 305 at least
+  one other stream also had a p99 of 1 s or more (80 of the 1,140 other
+  minutes). And the US sessions covered about 33.5 h, not
+  34.9 h. The 2000 ms hold-back is unchanged.
+
 - **A per-line check in the capture journal (part of #224, ADR-066).** Every line `mie ingest` writes ends with one more member,
   `"crc32c":"<8 lowercase hex>"`: the CRC-32C of the line's own
   serialization without it, so a damaged line identifies itself with no

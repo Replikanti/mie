@@ -631,16 +631,36 @@ pub struct RawLine {
 /// Writes `records` into the raw store of `config` (sealed, source
 /// `binance-um`) and `journal` as its journal: a capture written directly,
 /// without the ingest pipeline, so the fixture is exactly these records.
+/// Each is received 120 ms after its event time.
 pub fn write_records(config: &IngestConfig, records: &[RawLine], journal: &[serde_json::Value]) {
+    let received = records.iter().map(|r| (r.event_time_ms + 120, r));
+    write_raw(config, received, journal);
+}
+
+/// [`write_records`] with an explicit receive time (ms) per record, for the
+/// tests of what depends on it.
+pub fn write_received(
+    config: &IngestConfig,
+    records: &[(i64, RawLine)],
+    journal: &[serde_json::Value],
+) {
+    write_raw(config, records.iter().map(|(at, r)| (*at, r)), journal);
+}
+
+fn write_raw<'a>(
+    config: &IngestConfig,
+    records: impl Iterator<Item = (i64, &'a RawLine)>,
+    journal: &[serde_json::Value],
+) {
     let mut writer = ParquetRawStore::new(&config.paths.raw_root)
         .writer("binance-um", RotationPolicy::default())
         .unwrap();
-    for r in records {
+    for (receive_ms, r) in records {
         let key = RawStreamKey::new("binance-um", "BTCUSDT", r.stream).unwrap();
         let record = RawRecord {
             event_time: EventTime::from_millis(r.event_time_ms),
             capture: Some(Capture {
-                receive_time_ns: r.event_time_ms * MS + 120 * MS,
+                receive_time_ns: receive_ms * MS,
                 receive_seq: r.receive_seq,
                 session_id: r.session_id.clone(),
             }),
