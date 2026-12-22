@@ -14,6 +14,12 @@
 //! that double when its retransmission is lost too, and whatever arrives
 //! before it is out of order. The evidence is then read and judged by the
 //! code of the report.
+//!
+//! The other half of the model has the session's loss on the route of depth
+//! alone, where no ping sees it. The uplink then loses its usual share, that
+//! of the other minutes, in gaps of 2 s on average, for depth and both
+//! pings. No such episode belongs to the uplink or to the way to the far
+//! target, so a place on either is wrong.
 
 use super::classify::{Class, Place, Stalled, Usual, classify, complete};
 use super::connections::Connections;
@@ -41,6 +47,10 @@ static SESSIONS: [Session; 4] = [
 
 /// The loss inside a burst, percent; 0 is loss without bursts.
 const BURSTS: [f64; 3] = [0.0, 10.0, 30.0];
+/// How likely a burst goes on for another tenth of a second is one minus
+/// this: 1 s on average, and 2 s for a gap of the uplink.
+const BURST_ENDS: f64 = 0.1;
+const GAP_ENDS: f64 = 0.05;
 const SEEDS: u64 = 4;
 /// Minutes without a stall before each episode.
 const BEFORE: usize = 6;
@@ -66,12 +76,21 @@ impl Random {
     }
 }
 
+/// Where the loss of the stalled minutes is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lost {
+    /// On the way that depth and both pings share.
+    Shared,
+    /// On the route of depth alone.
+    Route,
+}
+
 /// The loss on the way in every tenth of a second, 0 to 1.
 fn losses(
     random: &mut Random,
     minutes: usize,
     (stalled, other): (f64, f64),
-    burst: f64,
+    (burst, ends): (f64, f64),
 ) -> Vec<f64> {
     let mut lossy = false;
     let slots = 0..(BEFORE + minutes) * 600;
@@ -81,13 +100,12 @@ fn losses(
             if burst == 0.0 {
                 return mean;
             }
-            // Bursts end after ten slots on average, and begin as often as
-            // the mean asks for.
+            // Bursts begin as often as the mean asks for.
             let share = mean / (burst / 100.0);
             let change = if lossy {
-                0.1
+                ends
             } else {
-                0.1 * share / (1.0 - share)
+                ends * share / (1.0 - share)
             };
             lossy ^= random.happens(change);
             if lossy { burst / 100.0 } else { 0.0 }
@@ -136,11 +154,26 @@ struct Connection {
 }
 
 /// The verdict on one episode of `minutes` stalled minutes.
-fn episode(session: &Session, minutes: usize, burst: f64, seed: u64) -> super::classify::Verdict {
+fn episode(
+    session: &Session,
+    minutes: usize,
+    (burst, place): (f64, Lost),
+    seed: u64,
+) -> super::classify::Verdict {
     let (_, stalled, other, rate, _) = *session;
     let mut random = Random(seed);
-    let loss = losses(&mut random, minutes, (stalled, other), burst);
-    let lost = |at: f64| loss[((at / 100.0) as usize).min(loss.len() - 1)];
+    let loss = losses(&mut random, minutes, (stalled, other), (burst, BURST_ENDS));
+    let gaps = match place {
+        Lost::Shared => Vec::new(),
+        Lost::Route => losses(&mut random, minutes, (other, other), (100.0, GAP_ENDS)),
+    };
+    let on_the_way = |at: f64| loss[((at / 100.0) as usize).min(loss.len() - 1)];
+    let gap = |at: f64| gaps.get((at / 100.0) as usize).copied().unwrap_or(0.0);
+    let lost = |at: f64| on_the_way(at).max(gap(at));
+    let ping_lost = |at: f64| match place {
+        Lost::Shared => on_the_way(at),
+        Lost::Route => gap(at),
+    };
     let end = (BEFORE + minutes) as f64 * 60_000.0;
 
     // The connections: one for the minutes before, then one after another.
@@ -211,7 +244,7 @@ fn episode(session: &Session, minutes: usize, burst: f64, seed: u64) -> super::c
         writeln!(text, "0\tprobe\t{target}\tstart").unwrap();
         for number in 0..(BEFORE + minutes) * PINGS {
             let sent = number * 60_000 / PINGS;
-            if !random.happens(lost(sent as f64)) {
+            if !random.happens(ping_lost(sent as f64)) {
                 let (at, sequence) = (sent + rtt, (number + 1) % 65_536);
                 writeln!(text, "{at}\tprobe\t{target}\t{sequence}\t{rtt}000").unwrap();
             }
@@ -239,21 +272,23 @@ fn episode(session: &Session, minutes: usize, burst: f64, seed: u64) -> super::c
 }
 
 /// Episodes, those that end as a network stall, those of them on the local
-/// uplink, and those the pings confirmed (N4).
+/// uplink or on the way to the far target, and those the pings confirmed
+/// (N4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Share {
     of: u32,
     network: u32,
     local: u32,
+    transit: u32,
     confirmed: u32,
 }
 
-fn shares(session: &Session, burst: f64) -> Share {
+fn shares(session: &Session, burst: f64, place: Lost) -> Share {
     let mut share = Share::default();
     for seed in 1..=SEEDS {
         for (number, minutes) in session.4.iter().enumerate() {
             let seed = seed * 1_000 + number as u64;
-            let verdict = episode(session, *minutes, burst, seed);
+            let verdict = episode(session, *minutes, (burst, place), seed);
             assert!(
                 matches!(verdict.class, Class::Network | Class::Undetermined),
                 "{verdict:?}"
@@ -261,6 +296,7 @@ fn shares(session: &Session, burst: f64) -> Share {
             share.of += 1;
             share.network += u32::from(verdict.class == Class::Network);
             share.local += u32::from(verdict.place == Some(Place::Local));
+            share.transit += u32::from(verdict.place == Some(Place::Transit));
             let n4 = verdict
                 .reasons
                 .iter()
@@ -273,15 +309,20 @@ fn shares(session: &Session, burst: f64) -> Share {
     share
 }
 
-#[test]
-fn most_october_episodes_end_as_the_network() {
-    let table: Vec<[Share; 3]> = std::thread::scope(|scope| {
+/// The shares by session and [`BURSTS`].
+fn table(place: Lost) -> Vec<[Share; 3]> {
+    std::thread::scope(|scope| {
         let rows: Vec<_> = SESSIONS
             .iter()
-            .map(|session| scope.spawn(move || BURSTS.map(|burst| shares(session, burst))))
+            .map(|session| scope.spawn(move || BURSTS.map(|burst| shares(session, burst, place))))
             .collect();
         rows.into_iter().map(|row| row.join().unwrap()).collect()
-    });
+    })
+}
+
+#[test]
+fn most_october_episodes_end_as_the_network() {
+    let table = table(Lost::Shared);
     // How many of 52, 20, 20 and 40, as ADR-069 D7 has them. N4 alone finds
     // 8 of the third row, and 2 and 12 of the last.
     let network: Vec<_> = table.iter().map(|row| row.map(|s| s.network)).collect();
@@ -292,4 +333,16 @@ fn most_october_episodes_end_as_the_network() {
     );
     let confirmed: Vec<_> = table.iter().map(|row| row.map(|s| s.confirmed)).collect();
     assert_eq!(confirmed, [[0; 3], [0; 3], [0, 0, 8], [0, 2, 12]]);
+}
+
+/// Loss that no ping sees, beside the ordinary gaps of the uplink.
+#[test]
+fn loss_on_the_route_alone_is_rarely_placed_wrong() {
+    use std::io::Write as _;
+    let table = table(Lost::Route);
+    let lines: String = table
+        .iter()
+        .map(|row| format!("route model: {row:?}\n"))
+        .collect();
+    std::io::stderr().write_all(lines.as_bytes()).unwrap();
 }

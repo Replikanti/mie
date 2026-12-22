@@ -848,6 +848,8 @@ struct Second {
     /// Packets the sockets of the host dropped, and its uplink.
     drops: u64,
     link_drops: u64,
+    /// Bytes the uplink received, for whomever.
+    link_bytes: u64,
     /// How many of the five pings to each target were lost, and the round
     /// trip of the others.
     near_lost: i64,
@@ -868,7 +870,7 @@ fn evidence(change: impl FnMut(i64, i64, &mut Second)) -> String {
 fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> String {
     let mut text = format!("#mie-evidence 1\n{T0}\tprobe\tnear\tstart\n{T0}\tprobe\tfar\tstart\n");
     let mut totals: BTreeMap<u16, u64> = BTreeMap::new();
-    let (mut drops, mut link_drops, mut sequence) = (5, 0, 0);
+    let (mut drops, mut link_drops, mut link_bytes, mut sequence) = (5, 0, 0, 0);
     for second in 0..minutes * 60 {
         let mut seen = Second {
             port: PORT,
@@ -878,6 +880,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
             rtt_ms: 240,
             drops: 0,
             link_drops: 0,
+            link_bytes: 40_000,
             near_lost: 0,
             far_lost: 0,
             near_rtt_ms: 20,
@@ -890,6 +893,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
         seen.others.push((seen.port, seen.out_of_order));
         drops += seen.drops;
         link_drops += seen.link_drops;
+        link_bytes += seen.link_bytes;
         for (port, out_of_order) in &seen.others {
             let total = totals.entry(*port).or_default();
             *total += out_of_order;
@@ -906,7 +910,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
         if seen.ticked {
             text += &format!(
                 "{at}\tthr\tmie-depth\t{}\t1\n{at}\tlink\t1\tmobile\t1\n\
-                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t{drops}\t0\t1\t1\t{link_drops}\t9\t{}\n",
+                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t{drops}\t0\t1\t1\t{link_drops}\t{link_bytes}\t{}\n",
                 second * 1_000_000,
                 second * 1_000 + 9_000,
                 seen.others.len()
@@ -1004,6 +1008,7 @@ fn a_stall_is_classified_from_its_evidence() {
         } else {
             0
         };
+        seen.far_lost = seen.near_lost;
     });
     let network = fixture.report(&network);
     assert_eq!(
@@ -1035,8 +1040,8 @@ fn a_stall_is_classified_from_its_evidence() {
             ]
         ),
         [
-            "60", "60", "1800", "360", "20.00", "300", "15", "20", "0", "240", "mobile", "0", "60",
-            "-"
+            "60", "60", "1800", "360", "20.00", "300", "15", "20", "15", "240", "mobile", "0",
+            "60", "-"
         ]
     );
 
@@ -1702,6 +1707,7 @@ fn usual_drops_do_not_hide_a_loss() {
         if stalls(minute) {
             seen.out_of_order = LOSSY;
             seen.near_lost = i64::from(second % 6 == 0);
+            seen.far_lost = seen.near_lost;
         }
     }));
     assert_eq!(
@@ -1769,6 +1775,7 @@ fn a_loss_without_a_place_says_nothing_about_the_uplink() {
         if stalls(minute) {
             seen.out_of_order = LOSSY;
             seen.near_lost = i64::from(second % 20 == 0);
+            seen.far_lost = seen.near_lost;
         }
     }));
     assert_eq!(local["place"], "local-uplink-or-operator");
@@ -1785,6 +1792,7 @@ fn lost_pings_confirm_a_loss_under_five_percent() {
             seen.out_of_order = if inside { ooo } else { 0 };
             let every = near[usize::from(inside)];
             seen.near_lost = i64::from(every > 0 && second % every == 0);
+            seen.far_lost = seen.near_lost;
         })
     };
     let local = ("network".to_owned(), "local-uplink-or-operator".to_owned());
@@ -1796,4 +1804,64 @@ fn lost_pings_confirm_a_loss_under_five_percent() {
     assert_eq!(judge("lag-pings-alone", 0, [0, 20]), open);
     // A near target that answers no more than so many pings a second.
     assert_eq!(judge("lag-rate-limit", 1, [20, 20]), open);
+}
+
+/// One gap of 1.2 s in one of four minutes loses 0.5 % of the pings, on any
+/// mobile link. It says nothing about the loss of the other minutes.
+#[test]
+fn one_gap_of_the_pings_does_not_place_a_stall() {
+    let gap = |tag: &str, ooo: u64, near: bool| {
+        judged(tag, |minute, second, seen| {
+            seen.out_of_order = if stalls(minute) { ooo } else { 0 };
+            if minute == 5 {
+                let lost = [5, 1].get(second as usize).copied().unwrap_or(0);
+                seen.far_lost = lost;
+                seen.near_lost = if near { lost } else { 0 };
+            }
+        })
+    };
+    let open = |class: &str, place: &str| (class.to_owned(), place.to_owned());
+    // 3 % out of order needs the pings to be a loss at all, 20 % does not.
+    assert_eq!(gap("lag-gap-small", 1, true), open("undetermined", "-"));
+    let network = open("network", "undetermined");
+    assert_eq!(gap("lag-gap-large", LOSSY, true), network);
+    assert_eq!(gap("lag-gap-far", LOSSY, false), network);
+}
+
+/// Far pings cross the uplink too. When they are clean, the near target is
+/// at fault and not the way to it.
+#[test]
+fn a_clean_far_target_speaks_against_the_uplink() {
+    let network = ("network".to_owned(), "undetermined".to_owned());
+    let loss = judged("lag-near-alone", |minute, second, seen| {
+        if stalls(minute) {
+            seen.out_of_order = LOSSY;
+            seen.near_lost = i64::from(second % 20 == 0);
+        }
+    });
+    assert_eq!(loss, network);
+    let queue = judged("lag-near-queue-alone", |minute, _, seen| {
+        if stalls(minute) {
+            seen.near_rtt_ms = 1_020;
+        }
+    });
+    assert_eq!(queue, network);
+}
+
+/// What the host itself loads down the uplink shows beside the stall.
+#[test]
+fn the_uplinks_bytes_are_printed_per_minute() {
+    let report = Fixture::stalled("lag-uplink-bytes").report(&evidence(|minute, _, seen| {
+        if stalls(minute) {
+            seen.link_bytes = 5_000_000;
+        }
+    }));
+    let bytes: Vec<String> = rows(&report, "EVIDENCE")
+        .iter()
+        .map(|row| {
+            let bytes = row.get("uplink_received_bytes");
+            bytes.cloned().unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(bytes[3..6], ["2400000", "300000000", "300000000"]);
 }
