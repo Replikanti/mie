@@ -616,14 +616,23 @@ impl Signals<'_> {
             let few = format!("{losses}, too few to place the loss");
             return (Place::Undetermined, few);
         }
-        // A ping the host dropped itself is no loss on the way.
+        // A ping the host dropped itself is no loss on the way. Nor does one
+        // gap in one minute speak for the others: the loss has to be there
+        // without the minute that lost the most, too.
         let own = self.excess(&self.sum, Minute::drops);
         let lossy = |target: usize| {
-            let probe = &self.sum.probes[target];
+            let all = &self.sum.probes[target];
+            let probes = self.stalled.iter().map(|s| &s.now.probes[target]);
+            let (most, of) = probes
+                .max_by_key(|probe| probe.lost)
+                .map_or((0, 0), |probe| (probe.lost, probe.sent));
             self.usual.is_some_and(|usual| {
                 let share = (usual.probes[target].lost, usual.probes[target].sent);
-                let lost = probe.lost.saturating_sub(own);
-                stands_out(lost, probe.sent, share, PLACE_PERMILLE)
+                [(all.lost, all.sent), (all.lost - most, all.sent - of)]
+                    .iter()
+                    .all(|(lost, sent)| {
+                        stands_out(lost.saturating_sub(own), *sent, share, PLACE_PERMILLE)
+                    })
             })
         };
         let queue = |target: usize| self.queues(&self.sum)[target] == Some(true);
@@ -637,7 +646,9 @@ impl Signals<'_> {
                 })
         };
         let down = self.stalled.iter().any(|s| s.now.path_down());
-        let place = if lossy(0) || queue(0) {
+        // The pings to the far target cross the uplink as well: when they are
+        // clean, the near target is at fault and not the way to it.
+        let place = if (lossy(0) || queue(0)) && !clean(1) {
             Place::Local
         } else if clean(0) && (lossy(1) || queue(1)) {
             Place::Transit
@@ -906,8 +917,16 @@ mod tests {
         lose(&mut m.probes[0], 300);
         lose(&mut m.probes[1], 300);
     }
+    /// A queue on the uplink, so on the way to both targets.
     fn n3(m: &mut Minute) {
         m.probes[0].rtts_us = vec![400_000; 300];
+        m.probes[1].rtts_us = vec![630_000; 300];
+    }
+    /// On the uplink both targets lose pings.
+    fn lose_both(m: &mut Minute, lost: u64) {
+        for probe in &mut m.probes {
+            lose(probe, lost);
+        }
     }
     fn lose(probe: &mut Probe, lost: u64) {
         probe.lost = lost;
@@ -1444,16 +1463,40 @@ mod tests {
         assert_eq!(judge(50).class, Class::Undetermined);
     }
 
+    /// One gap of 1.2 s in the pings of one minute does not make a loss on
+    /// the route a loss on the uplink, by N4 or by N1.
+    #[test]
+    fn one_gap_places_no_loss() {
+        let with = |ooo, spread: bool| {
+            let mut all = episode(4, |m| m.out_of_order = ooo);
+            for (at, minute) in all.iter_mut().enumerate() {
+                let lost = if spread { 3 } else { [0, 6, 0, 0][at] };
+                lose_both(&mut minute.now, lost);
+            }
+            let verdict = classify(&all, &usual());
+            (verdict.class, verdict.place)
+        };
+        let local = (Class::Network, Some(Place::Local));
+        assert_eq!(with(60, false), (Class::Undetermined, None));
+        assert_eq!(
+            with(400, false),
+            (Class::Network, Some(Place::Undetermined))
+        );
+        assert_eq!(with(60, true), local);
+        assert_eq!(with(400, true), local);
+    }
+
     /// Pings that the host may have dropped itself do not place a loss.
     #[test]
     fn dropped_pings_do_not_place_a_loss() {
         let place = |drops| {
             judge(move |m: &mut Minute| {
                 m.out_of_order = 800;
-                lose(&mut m.probes[0], 3);
+                lose_both(m, 3);
                 m.link_drops = drops;
             })
         };
+        // 9 of 900 without one minute, less 4: just over 0.5 %.
         assert_eq!(place(1), (Class::Network, Some(Place::Local)));
         assert_eq!(place(2), (Class::Network, Some(Place::Undetermined)));
     }
@@ -1470,7 +1513,7 @@ mod tests {
         let with = |ooo, lost| {
             judge(4, &usual(), &|m| {
                 m.out_of_order = ooo;
-                lose(&mut m.probes[0], lost);
+                lose_both(m, lost);
             })
         };
         // 19, 20, 99 of 2 000; from 100 on N1 needs no ping here.
@@ -1482,7 +1525,7 @@ mod tests {
         // The far pings alone confirm nothing: the loss may be anywhere.
         let n4 = |m: &mut Minute| {
             m.out_of_order = 60;
-            lose(&mut m.probes[0], 6);
+            lose_both(m, 6);
         };
         let n4_and = |change: fn(&mut Minute)| judge(4, &usual(), &|m| (n4(m), change(m)).0);
         assert_eq!(n4_and(|_| ()), local);
@@ -1504,6 +1547,12 @@ mod tests {
         ] {
             assert_eq!(n4_and(change), open);
         }
+        // The near pings alone confirm nothing either.
+        let near = |m: &mut Minute| {
+            m.out_of_order = 60;
+            lose(&mut m.probes[0], 6);
+        };
+        assert_eq!(judge(4, &usual(), &near), open);
         // As many pings as any place needs, and minutes to compare with.
         assert_eq!(judge(3, &usual(), &n4), local);
         assert_eq!(judge(2, &usual(), &n4), open);
@@ -1533,7 +1582,7 @@ mod tests {
             let minutes = episode(4, |m| {
                 m.out_of_order = ooo;
                 m.link_drops = drops;
-                lose(&mut m.probes[0], lost);
+                lose_both(m, lost);
             });
             let verdict = classify(&minutes, &usual_of(&lossy, 100));
             (verdict.class, verdict.place)
@@ -1561,6 +1610,7 @@ mod tests {
             let minutes = episode(4, |m| {
                 m.out_of_order = 60;
                 lose(&mut m.probes[0], lost);
+                lose(&mut m.probes[1], 3);
             });
             classify(&minutes, &usual_of(&limited, 100)).class
         };
@@ -1625,25 +1675,42 @@ mod tests {
 
     #[test]
     fn a_network_stall_is_placed_by_the_probes() {
-        let place = |minutes: usize, near: u64, far: u64| {
-            let mut all = episode(minutes, n1);
-            all[0].now.probes[0].lost = near;
-            all[0].now.probes[1].lost = far;
+        // The pings lost in each minute.
+        let place = |near: &[u64], far: &[u64]| {
+            let mut all = episode(near.len(), n1);
+            for (minute, lost) in all.iter_mut().zip(near.iter().zip(far)) {
+                minute.now.probes[0].lost = *lost.0;
+                minute.now.probes[1].lost = *lost.1;
+            }
             let verdict = classify(&all, &usual());
             assert_eq!(verdict.class, Class::Network, "{:?}", verdict.reasons);
             verdict.place.unwrap()
         };
-        // Of 1 200 pings: 0.5 % are 6, 0.2 % are 2.4.
-        assert_eq!(place(4, 6, 6), Place::Local);
-        assert_eq!(place(4, 6, 0), Place::Local);
-        assert_eq!(place(4, 5, 6), Place::Undetermined);
-        assert_eq!(place(4, 3, 6), Place::Undetermined);
-        assert_eq!(place(4, 2, 6), Place::Transit);
-        assert_eq!(place(4, 2, 5), Place::Undetermined);
-        assert_eq!(place(4, 2, 2), Place::Unseen);
+        // 0.5 % of the 900 pings without the worst minute are 4.5, and 0.2 %
+        // of all 1 200 are 2.4.
+        let (none, few, some) = ([0; 4], [1, 1, 1, 0], [2, 2, 2, 1]);
+        let less = [2, 2, 1, 1];
+        assert_eq!(place(&[3; 4], &[3; 4]), Place::Local);
+        assert_eq!(place(&some, &some), Place::Local);
+        assert_eq!(place(&less, &some), Place::Undetermined);
+        assert_eq!(place(&few, &some), Place::Undetermined);
+        assert_eq!(place(&[1, 1, 0, 0], &some), Place::Transit);
+        assert_eq!(place(&none, &less), Place::Undetermined);
+        assert_eq!(place(&[1, 1, 0, 0], &[1, 1, 0, 0]), Place::Unseen);
+        // The far target has to show something of a loss on the uplink.
+        assert_eq!(place(&some, &few), Place::Local);
+        assert_eq!(place(&some, &[1, 1, 0, 0]), Place::Undetermined);
+        assert_eq!(place(&[30; 4], &none), Place::Undetermined);
+        // One gap of the pings, however long, in one minute.
+        for lost in [6, 200] {
+            let gap = [0, lost, 0, 0];
+            assert_eq!(place(&gap, &gap), Place::Undetermined);
+            assert_eq!(place(&none, &gap), Place::Undetermined);
+        }
+        assert_eq!(place(&[200, 2, 2, 1], &[200, 2, 2, 1]), Place::Local);
         // Three minutes, 900 pings.
-        assert_eq!(place(3, 5, 0), Place::Local);
-        assert_eq!(place(2, 5, 0), Place::Undetermined);
+        assert_eq!(place(&[2, 2, 1], &[2, 2, 1]), Place::Local);
+        assert_eq!(place(&[5, 5], &[5, 5]), Place::Undetermined);
         // `ping` sends 298 a minute, so three minutes are too few.
         for (minutes, class) in [(3, Place::Undetermined), (4, Place::Local)] {
             let fewer = episode(minutes, |m| {
@@ -1662,13 +1729,18 @@ mod tests {
             }
             classify(&all, usual).place
         };
-        let local: fn(&mut Minute) = |m| m.probes[0].lost = 30;
+        let local: fn(&mut Minute) = |m| lose_both(m, 30);
         let transit: fn(&mut Minute) = |m| m.probes[1].lost = 30;
         assert_eq!(placed(local, &usual()), Some(Place::Local));
         assert_eq!(placed(transit, &usual()), Some(Place::Transit));
         // A queue counts like a loss, with or without one.
         for (what, change, place) in [
             ("near queue", n3 as fn(&mut Minute), Place::Local),
+            (
+                "near queue that no far ping sees",
+                |m| m.probes[0].rtts_us = vec![400_000; 300],
+                Place::Undetermined,
+            ),
             (
                 "far queue",
                 |m| m.probes[1].rtts_us = vec![450_000; 300],

@@ -189,7 +189,7 @@ pings to each target, of which 95 % of the expected ones were sent:
 
 | Near target | Far target | Place |
 |---|---|---|
-| loss ≥ 0.5 %, or a queue (N3) | any | local uplink or its operator |
+| loss ≥ 0.5 %, or a queue (N3) | not clean | local uplink or its operator |
 | clean | loss ≥ 0.5 %, or a queue | transit |
 | clean | clean | **not seen by pings** |
 | anything else | | open |
@@ -198,6 +198,20 @@ pings to each target, of which 95 % of the expected ones were sent:
 over what is usual. 0.5 % caps a connection near 100 kB/s, the busiest
 tenth of the FOMC minutes. Of 900 pings such a loss takes 4.5, so seeing
 none is unlikely (1 %).
+
+**A loss of 0.5 % has to be there without the stalled minute that lost the
+most of the target's pings, too** (*added*). In four minutes one gap of
+1.2 s, ordinary on a mobile link, loses 0.5 % of the pings, and would place
+a loss on the route to the exchange on the uplink. Leaving out one minute is
+the least that takes the weight from a single gap. Leaving out none is
+wrong in 26 of the 396 episodes of the second model in D7, this rule in 4;
+asking for lost pings in every minute would refuse real loss, which comes in
+bursts. What remains: two gaps in two minutes, or one of 2 s or more across
+the turn of a minute.
+
+**A local cause needs a far target that is not clean** (*added*), for a loss
+and for a queue. Far pings cross the same uplink, so when they all arrive in
+time the near target itself is at fault: it limits its replies or is busy.
 
 The plan called the third row "the route to the exchange or its edge".
 That is one reading of it only. Pings are 64 bytes; a radio link or a
@@ -319,11 +333,20 @@ with four seeds. *Network* before and after N4, of the episodes drawn:
 | s3, 6.07 % | 52 → 52 of 52 | 52 → 52 | 52 → 52 |
 | s4, 3.31 % | 20 → 20 of 20 | 20 → 20 | 19 → 19 |
 | s1r, 1.44 % | 20 → 20 of 20 | 20 → 20 | 8 → 16 |
-| s2r, 0.98 % | 40 → 40 of 40 | 27 → 29 | 2 → 14 |
+| s2r, 0.98 % | 40 → 40 of 40 | 27 → 27 | 2 → 11 |
 
-Together 332 → 354 of 396; every other one ends *undetermined*, none as
+Together 332 → 349 of 396; every other one ends *undetermined*, none as
 another class. The counts are asserted in the test, so a change of the rule
 that moves them shows. How bursty October's loss was is not known.
+
+**The same model for a wrong place**, again no measurement: the session's
+loss is on the route of depth alone, where no ping sees it, and the uplink
+loses its usual share (that of the session's other minutes, 0.07 to 0.57 %)
+in gaps of 2 s on average. No such episode belongs to the uplink or to the
+way to the far target. With all minutes counted 26 of 396 were placed on
+the uplink; without the worst one 4 are, all of them in s3, whose usual loss
+is the largest, and none in transit. The price is in the table above: 5
+episodes of s2r that N4 found before are *undetermined*.
 
 ### D8. What ends undetermined
 
@@ -420,3 +443,10 @@ network class without a place does not answer it.
   unknown and that the uplink question of #106 stays open.
 - The plan's rule that a session which does not count adds a trading day, up
   to 8 sessions, applies only while no episode has been classified.
+
+**A local place is not yet a verdict on the uplink.** When the host itself
+filled the uplink in the stalled minutes, with a download or an update, class
+and place are true, and they do not show that #106 needs another uplink. So
+`uplink_received_bytes` of the episode's `EVIDENCE` rows is looked at before
+that conclusion, against the minutes around it. It has no threshold and
+changes no class. An upload does not show in it.

@@ -324,25 +324,24 @@ fn table(place: Lost) -> Vec<[Share; 3]> {
 fn most_october_episodes_end_as_the_network() {
     let table = table(Lost::Shared);
     // How many of 52, 20, 20 and 40, as ADR-069 D7 has them. N4 alone finds
-    // 8 of the third row, and 2 and 12 of the last.
+    // 8 of the third row and 9 of the last.
     let network: Vec<_> = table.iter().map(|row| row.map(|s| s.network)).collect();
     assert_eq!(
         network,
-        [[52, 52, 52], [20, 20, 19], [20, 20, 16], [40, 29, 14]],
+        [[52, 52, 52], [20, 20, 19], [20, 20, 16], [40, 27, 11]],
         "{table:?}"
     );
     let confirmed: Vec<_> = table.iter().map(|row| row.map(|s| s.confirmed)).collect();
-    assert_eq!(confirmed, [[0; 3], [0; 3], [0, 0, 8], [0, 2, 12]]);
+    assert_eq!(confirmed, [[0; 3], [0; 3], [0, 0, 8], [0, 0, 9]]);
 }
 
-/// Loss that no ping sees, beside the ordinary gaps of the uplink.
+/// Loss that no ping sees, beside the ordinary gaps of the uplink: how many
+/// of 52, 20, 20 and 40 are placed on the uplink all the same.
 #[test]
 fn loss_on_the_route_alone_is_rarely_placed_wrong() {
-    use std::io::Write as _;
     let table = table(Lost::Route);
-    let lines: String = table
-        .iter()
-        .map(|row| format!("route model: {row:?}\n"))
-        .collect();
-    std::io::stderr().write_all(lines.as_bytes()).unwrap();
+    let local: Vec<_> = table.iter().map(|row| row.map(|s| s.local)).collect();
+    assert_eq!(local, [[1, 1, 2], [0; 3], [0; 3], [0; 3]], "{table:?}");
+    let transit: Vec<_> = table.iter().map(|row| row.map(|s| s.transit)).collect();
+    assert_eq!(transit, [[0; 3]; 4], "{table:?}");
 }

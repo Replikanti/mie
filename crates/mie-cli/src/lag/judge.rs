@@ -192,7 +192,8 @@ impl<'a> Judged<'a> {
              depth_rtt_p50_ms\tdepth_rtt_max_ms\tdepth_run_delay_ms\tpause_ms\tscript_gaps\tclock_moved_ms\t\
              local_drops\tuplink_drops\tuplink\tuplink_down\tnear_sent\tnear_lost\t\
              near_rtt_p50_ms\tfar_sent\tfar_lost\tfar_rtt_p50_ms\t\
-             socket_drops\tsegments_peak\tunread_seconds\tsilent_and_read_seconds"
+             socket_drops\tsegments_peak\tunread_seconds\tsilent_and_read_seconds\t\
+             uplink_received_bytes"
         )?;
         for (minute, seen) in &self.sampled {
             let ms = |values: &[u64]| or_dash(median(values).map(|us| us / 1_000));
@@ -236,11 +237,12 @@ impl<'a> Judged<'a> {
             }
             writeln!(
                 out,
-                "\t{}\t{}\t{}\t{}",
+                "\t{}\t{}\t{}\t{}\t{}",
                 seen.socket_drops,
                 seen.segments_peak,
                 seen.behind,
-                self.dark(*minute)
+                self.dark(*minute),
+                or_dash(seen.link_bytes)
             )?;
         }
         Ok(())
