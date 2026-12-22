@@ -2645,7 +2645,7 @@
    "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
    "epic": null,
    "order": 103,
-   "state": "plan-review",
+   "state": "implementing",
    "owner": "5e9a004f",
    "user": "ylohnitram",
    "machine": "df82df",
@@ -2654,7 +2654,7 @@
    "parked": null,
    "pr": null,
    "note": "",
-   "updated_at": "2026-12-22T04:59:35+00:00",
+   "updated_at": "2026-12-22T09:40:59+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2666,14 +2666,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T17:37:48+00:00",
-   "issue": 217,
-   "from": "pr-review",
-   "to": "done",
-   "by": "42cfe0a4",
-   "note": null
-  },
   {
    "at": "2026-11-15T17:37:51+00:00",
    "issue": 224,
@@ -3065,6 +3057,14 @@
    "to": "plan-review",
    "by": "5e9a004f",
    "note": null
+  },
+  {
+   "at": "2026-12-22T09:40:59+00:00",
+   "issue": 236,
+   "from": "plan-review",
+   "to": "implementing",
+   "by": "5e9a004f",
+   "note": null
   }
  ],
  "open": [
@@ -3092,7 +3092,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-22T04:59:35+00:00",
+ "updated_at": "2026-12-22T09:40:59+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
