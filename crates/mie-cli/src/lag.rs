@@ -74,6 +74,8 @@ mod classify;
 mod connections;
 mod evidence;
 mod judge;
+#[cfg(test)]
+mod october;
 
 use crate::config::IngestConfig;
 use connections::Connections;

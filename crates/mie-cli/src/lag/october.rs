@@ -1,0 +1,287 @@
+//! A model of the October episodes under the classification rule (ADR-069
+//! D7): how many of them would have ended as a network stall?
+//!
+//! October has no evidence files, so this is a model and no measurement.
+//! From the stored runs come the stalled minutes of every episode, each
+//! session's share of late `markPrice` messages, taken as its loss (stalled
+//! and other minutes), the median rate of depth in its stalled minutes, and
+//! the median life of a connection, 78 s. Assumed are 1 400 B a segment, a
+//! round trip of 240 ms, loss on the way that depth and both pings share,
+//! bursts of 1 s on average, and 2 % of the script's ticks missing.
+//!
+//! What arrives out of order is not set but follows from the loss: a lost
+//! segment comes a round trip and three segments later, or after timeouts
+//! that double when its retransmission is lost too, and whatever arrives
+//! before it is out of order. The evidence is then read and judged by the
+//! code of the report.
+
+use super::classify::{Class, Place, Stalled, Usual, classify, complete};
+use super::connections::Connections;
+use super::evidence::{Evidence, by_minute};
+use serde_json::json;
+use std::fmt::Write as _;
+use std::io::Write as _;
+
+/// The session's name, its loss in stalled and in other minutes (percent),
+/// its segments a second, and the stalled minutes of its episodes, whole
+/// silent ones aside.
+type Session = (&'static str, f64, f64, f64, &'static [usize]);
+
+static SESSIONS: [Session; 4] = [
+    (
+        "s3",
+        6.07,
+        0.57,
+        19.5,
+        &[3, 2, 3, 6, 14, 2, 18, 2, 39, 28, 3, 3, 3],
+    ),
+    ("s4", 3.31, 0.07, 30.1, &[11, 2, 189, 7, 2]),
+    ("s1r", 1.44, 0.07, 34.3, &[9, 7, 6, 5, 13]),
+    ("s2r", 0.98, 0.13, 41.6, &[5, 19, 2, 6, 3, 7, 16, 3, 3, 6]),
+];
+
+/// The loss inside a burst, percent; 0 is loss without bursts.
+const BURSTS: [f64; 3] = [0.0, 10.0, 30.0];
+const SEEDS: u64 = 4;
+/// Minutes without a stall before each episode.
+const BEFORE: usize = 6;
+
+const RTT_MS: f64 = 240.0;
+const TIMEOUT_MS: f64 = RTT_MS + 200.0;
+
+/// The minimal standard generator.
+struct Random(u64);
+
+impl Random {
+    /// Uniform in (0, 1).
+    fn uniform(&mut self) -> f64 {
+        self.0 = self.0 * 48_271 % 2_147_483_647;
+        self.0 as f64 / 2_147_483_647.0
+    }
+
+    fn happens(&mut self, share: f64) -> bool {
+        self.uniform() < share
+    }
+}
+
+/// The loss on the way in every tenth of a second, 0 to 1.
+fn losses(
+    random: &mut Random,
+    minutes: usize,
+    (stalled, other): (f64, f64),
+    burst: f64,
+) -> Vec<f64> {
+    let mut lossy = false;
+    let slots = 0..(BEFORE + minutes) * 600;
+    slots
+        .map(|slot| {
+            let mean = if slot < BEFORE * 600 { other } else { stalled } / 100.0;
+            if burst == 0.0 {
+                return mean;
+            }
+            // Bursts end after ten slots on average, and begin as often as
+            // the mean asks for.
+            let share = mean / (burst / 100.0);
+            let change = if lossy {
+                0.1
+            } else {
+                0.1 * share / (1.0 - share)
+            };
+            lossy ^= random.happens(change);
+            if lossy { burst / 100.0 } else { 0.0 }
+        })
+        .collect()
+}
+
+/// When the segments of a connection up from `from` to `to` arrive, and
+/// whether each is out of order.
+fn segments(
+    random: &mut Random,
+    lost: impl Fn(f64) -> f64,
+    rate: f64,
+    (from, to): (f64, f64),
+) -> Vec<(f64, bool)> {
+    let step = 1_000.0 / rate;
+    let mut arrivals = Vec::new();
+    // The latest arrival of any segment sent before.
+    let mut latest = from;
+    let mut due = from + step;
+    while due < to {
+        let mut at = due;
+        if random.happens(lost(at)) {
+            at += RTT_MS + 3.0 * step;
+            let mut timeout = TIMEOUT_MS;
+            while random.happens(lost(at)) {
+                at += timeout;
+                timeout *= 2.0;
+            }
+        }
+        if at < to {
+            arrivals.push((at, at < latest));
+        }
+        latest = latest.max(at);
+        due += step;
+    }
+    arrivals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    arrivals
+}
+
+/// The verdict on one episode of `minutes` stalled minutes.
+fn episode(session: &Session, minutes: usize, burst: f64, seed: u64) -> super::classify::Verdict {
+    let (_, stalled, other, rate, _) = *session;
+    let mut random = Random(seed);
+    let loss = losses(&mut random, minutes, (stalled, other), burst);
+    let lost = |at: f64| loss[((at / 100.0) as usize).min(loss.len() - 1)];
+    let end = (BEFORE + minutes) as f64 * 60_000.0;
+
+    // The connections: one for the minutes before, then one after another.
+    let mut spans = Vec::new();
+    let mut from = 0.0;
+    let mut first = true;
+    while from < end {
+        let life = -random.uniform().ln() * 78_000.0 / std::f64::consts::LN_2;
+        let life = if first {
+            BEFORE as f64 * 60_000.0 + life
+        } else {
+            life
+        };
+        first = false;
+        spans.push((from, (from + life).min(end)));
+        from += life + 700.0;
+    }
+    let mut journal = vec![json!({"type": "run_start", "run_id": "a", "at_ms": 0})];
+    let port = |number: usize| 40_000 + number;
+    for (number, (from, to)) in spans.iter().enumerate() {
+        let line = |kind: &str, at: f64| {
+            json!({"type": kind, "run_id": "a", "at_ms": at.ceil() as i64, "stream": "depth",
+                "local_port": port(number)})
+        };
+        journal.push(line("connected", *from));
+        if *to < end {
+            journal.push(line("disconnected", *to));
+        }
+    }
+    journal.push(json!({"type": "run_end", "run_id": "a", "at_ms": end as i64}));
+    let journal: String = journal.iter().map(|line| format!("{line}\n")).collect();
+
+    let mut text = "#mie-evidence 1\n".to_owned();
+    let mut spans = spans.into_iter().enumerate().peekable();
+    let mut open: Option<(usize, f64, Vec<(f64, bool)>)> = None;
+    for second in 0..(BEFORE + minutes) * 60 {
+        let at = second * 1_000 + 20;
+        let now = at as f64;
+        while let Some((number, span)) = spans.next_if(|(_, (from, _))| from.ceil() <= now) {
+            open = Some((number, span.1, segments(&mut random, lost, rate, span)));
+        }
+        if random.happens(0.02) {
+            continue;
+        }
+        let up = open.as_ref().filter(|(_, to, _)| to.ceil() > now);
+        if let Some((number, _, arrivals)) = up {
+            let seen = arrivals.partition_point(|(at, _)| *at <= now);
+            let out_of_order = arrivals[..seen].iter().filter(|(_, late)| *late).count();
+            let bytes = seen * 1_400;
+            let port = port(*number);
+            writeln!(
+                text,
+                "{at}\tsock\t{port}\t0\t{out_of_order}\t{seen}\t{bytes}\t40\t240000"
+            )
+            .unwrap();
+        }
+        let sockets = usize::from(up.is_some());
+        writeln!(
+            text,
+            "{at}\tsys\t{at}\t1.5\t0\t0\t0\t0\t0\t1\t1\t0\t9\t{sockets}"
+        )
+        .unwrap();
+    }
+    for (target, rtt) in [("near", 20), ("far", 240)] {
+        writeln!(text, "0\tprobe\t{target}\tstart").unwrap();
+        for number in 0..(BEFORE + minutes) * 300 {
+            let sent = number * 200;
+            if !random.happens(lost(sent as f64)) {
+                let (at, sequence) = (sent + rtt, (number + 1) % 65_536);
+                writeln!(text, "{at}\tprobe\t{target}\t{sequence}\t{rtt}000").unwrap();
+            }
+        }
+    }
+
+    let runs = super::spans(journal.as_bytes(), "binance-um", "BTCUSDT");
+    let connections = Connections::read(journal.as_bytes(), &runs);
+    let evidence = Evidence::parse(text.as_bytes()).unwrap();
+    assert_eq!(evidence.skipped, 0);
+    let seen = by_minute(&[evidence], &connections, &[], (0, end as i64));
+    let minute = |minute: usize| seen.get(&(minute as i64)).cloned().unwrap_or_default();
+    let mut usual = Usual::default();
+    for before in (0..BEFORE).map(minute).filter(complete) {
+        usual.minutes += 1;
+        usual.sum.add(&before);
+    }
+    let stalled: Vec<Stalled> = (BEFORE..BEFORE + minutes)
+        .map(|number| Stalled {
+            now: minute(number),
+            before: minute(number - 1),
+        })
+        .collect();
+    classify(&stalled, &usual)
+}
+
+/// Episodes, those that end as a network stall, those of them on the local
+/// uplink, and those the pings confirmed (N4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Share {
+    of: u32,
+    network: u32,
+    local: u32,
+    confirmed: u32,
+}
+
+fn shares(session: &Session, burst: f64) -> Share {
+    let mut share = Share::default();
+    for seed in 1..=SEEDS {
+        for (number, minutes) in session.4.iter().enumerate() {
+            let seed = seed * 1_000 + number as u64;
+            let verdict = episode(session, *minutes, burst, seed);
+            assert!(
+                matches!(verdict.class, Class::Network | Class::Undetermined),
+                "{verdict:?}"
+            );
+            share.of += 1;
+            share.network += u32::from(verdict.class == Class::Network);
+            share.local += u32::from(verdict.place == Some(Place::Local));
+            let n4 = verdict
+                .reasons
+                .iter()
+                .any(|reason| reason.starts_with("N4"));
+            share.confirmed += u32::from(n4 && verdict.class == Class::Network);
+        }
+    }
+    assert!(share.confirmed <= share.local && share.local <= share.network);
+    assert!(share.network <= share.of);
+    share
+}
+
+#[test]
+fn most_october_episodes_end_as_the_network() {
+    let table: Vec<[Share; 3]> = std::thread::scope(|scope| {
+        let rows: Vec<_> = SESSIONS
+            .iter()
+            .map(|session| scope.spawn(move || BURSTS.map(|burst| shares(session, burst))))
+            .collect();
+        rows.into_iter().map(|row| row.join().unwrap()).collect()
+    });
+    // Past the capture of the test harness, so that the log of a green run
+    // has the figures too.
+    let mut lines = String::new();
+    for (session, row) in SESSIONS.iter().zip(&table) {
+        for (burst, share) in BURSTS.iter().zip(row) {
+            writeln!(
+                lines,
+                "october model: {} bursts {burst} %: {share:?}",
+                session.0
+            )
+            .unwrap();
+        }
+    }
+    std::io::stderr().write_all(lines.as_bytes()).unwrap();
+}

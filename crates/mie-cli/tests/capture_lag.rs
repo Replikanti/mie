@@ -845,8 +845,9 @@ struct Second {
     others: Vec<(u16, u64)>,
     /// The smoothed RTT of the depth connection.
     rtt_ms: i64,
-    /// Packets the host dropped.
+    /// Packets the sockets of the host dropped, and its uplink.
     drops: u64,
+    link_drops: u64,
     /// How many of the five pings to each target were lost, and the round
     /// trip of the others.
     near_lost: i64,
@@ -867,7 +868,7 @@ fn evidence(change: impl FnMut(i64, i64, &mut Second)) -> String {
 fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> String {
     let mut text = format!("#mie-evidence 1\n{T0}\tprobe\tnear\tstart\n{T0}\tprobe\tfar\tstart\n");
     let mut totals: BTreeMap<u16, u64> = BTreeMap::new();
-    let (mut drops, mut sequence) = (5, 0);
+    let (mut drops, mut link_drops, mut sequence) = (5, 0, 0);
     for second in 0..minutes * 60 {
         let mut seen = Second {
             port: PORT,
@@ -876,6 +877,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
             others: vec![(PORT + 1, 0)],
             rtt_ms: 240,
             drops: 0,
+            link_drops: 0,
             near_lost: 0,
             far_lost: 0,
             near_rtt_ms: 20,
@@ -887,6 +889,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
         let at = T0 + second * 1_000 + 20;
         seen.others.push((seen.port, seen.out_of_order));
         drops += seen.drops;
+        link_drops += seen.link_drops;
         for (port, out_of_order) in &seen.others {
             let total = totals.entry(*port).or_default();
             *total += out_of_order;
@@ -903,7 +906,7 @@ fn evidence_of(minutes: i64, mut change: impl FnMut(i64, i64, &mut Second)) -> S
         if seen.ticked {
             text += &format!(
                 "{at}\tthr\tmie-depth\t{}\t1\n{at}\tlink\t1\tmobile\t1\n\
-                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t{drops}\t0\t1\t1\t0\t9\t{}\n",
+                 {at}\tsys\t{}\t1.50\t0.10\t0.00\t0.00\t{drops}\t0\t1\t1\t{link_drops}\t9\t{}\n",
                 second * 1_000_000,
                 second * 1_000 + 9_000,
                 seen.others.len()
@@ -1531,7 +1534,7 @@ fn a_blackout_is_no_pause_of_the_host() {
 /// The same silence with the pings standing still as well: the host.
 #[test]
 fn a_pause_of_the_host_is_the_host() {
-    let mut records = stalled_capture();
+    let mut records = capture(MINUTES, |_, _| (100, 120));
     hold(&mut records, 30_000..38_000, false);
     let fixture = Fixture::new("lag-pause", records, &stalled_journal());
     let report = fixture.report(&evidence(|minute, second, seen| {
@@ -1656,6 +1659,8 @@ fn an_october_stall_is_the_network() {
                     port(connection(known.min(slow.end * 60 - 1)).0)
                 };
             }
+            // The script misses a tick now and then.
+            seen.ticked = second % 47 != 5;
             if slow.contains(&minute) {
                 let mut count = |of: i64, permille| (0..of).filter(|_| happens(permille)).count();
                 seen.out_of_order = count(30, (8 * permille).min(300)) as u64;
@@ -1672,4 +1677,123 @@ fn an_october_stall_is_the_network() {
             "{permille}: {class:?}"
         );
     }
+}
+
+/// Eight packets a minute that the host drops can put all of 180 segments
+/// out of order, and lose the pings as well.
+#[test]
+fn drops_of_the_host_are_no_loss_on_the_network() {
+    let class = Fixture::stalled("lag-own-drops").class(&evidence(|minute, second, seen| {
+        if stalls(minute) {
+            seen.out_of_order = 3;
+            seen.drops = u64::from(second % 8 == 0);
+            seen.near_lost = i64::from(second % 30 == 10);
+        }
+    }));
+    assert_eq!(class["class"], "undetermined", "{class:?}");
+    assert!(class["reasons"].contains("dropped 32 packets"), "{class:?}");
+}
+
+/// A host that drops as many all the time does not hide a loss.
+#[test]
+fn usual_drops_do_not_hide_a_loss() {
+    let class = Fixture::stalled("lag-usual-drops").class(&evidence(|minute, second, seen| {
+        seen.drops = u64::from(second % 3 == 0);
+        if stalls(minute) {
+            seen.out_of_order = LOSSY;
+            seen.near_lost = i64::from(second % 6 == 0);
+        }
+    }));
+    assert_eq!(
+        pick(&class, &["class", "place"]),
+        ["network", "local-uplink-or-operator"],
+        "{class:?}"
+    );
+    assert!(class["reasons"].contains("the host dropped"), "{class:?}");
+}
+
+/// 40 packets a minute dropped at the uplink beside a loss of large segments
+/// on the path. Drops at the uplink that hit depth would hit the pings too.
+#[test]
+fn uplink_drops_without_lost_pings_are_not_depths() {
+    let (class, _) = judged("lag-uplink-drops", |minute, second, seen| {
+        if stalls(minute) {
+            seen.out_of_order = 5;
+            seen.link_drops = u64::from(second % 3 != 0);
+        }
+    });
+    assert_eq!(class, "undetermined");
+}
+
+/// Depth is silent for 8 s of each minute with nothing unread, and the
+/// reader is two ticks behind some time later.
+#[test]
+fn a_silence_with_nothing_unread_is_not_the_hosts() {
+    let mut records = capture(MINUTES, |_, _| (100, 120));
+    hold(&mut records, 10_000..18_000, true);
+    let fixture = Fixture::new("lag-dark-route", records, &stalled_journal());
+    let behind = |at: std::ops::Range<i64>| {
+        fixture.class(&evidence(|minute, second, seen| {
+            let unread = stalls(minute) && at.contains(&second);
+            seen.recvq = if unread { 97_312 } else { 0 };
+        }))
+    };
+    let later = behind(40..42);
+    assert_eq!(later["class"], "undetermined", "{later:?}");
+    // The reader that stands still is behind during its silence.
+    let host = behind(11..18);
+    assert_eq!(host["class"], "host", "{host:?}");
+}
+
+/// The sender is steadily 2 s late, and the reader two ticks behind in every
+/// other minute: two seconds of a minute.
+#[test]
+fn a_reader_two_ticks_behind_makes_no_minute_late() {
+    let (class, _) = judged("lag-late-sender", |minute, second, seen| {
+        let behind = stalls(minute) && minute % 2 == 0 && (20..22).contains(&second);
+        seen.recvq = if behind { 97_312 } else { 0 };
+    });
+    assert_eq!(class, "undetermined");
+}
+
+/// The row itself says when it leaves the question of the uplink open.
+#[test]
+fn a_loss_without_a_place_says_nothing_about_the_uplink() {
+    let open = "does not say whether the uplink is the cause";
+    let unseen = Fixture::stalled("lag-open").class(&evidence(|minute, _, seen| {
+        seen.out_of_order = if stalls(minute) { LOSSY } else { 0 };
+    }));
+    assert_eq!(unseen["place"], "not-seen-by-pings");
+    assert!(unseen["reasons"].contains(open), "{unseen:?}");
+    let local = Fixture::stalled("lag-placed").class(&evidence(|minute, second, seen| {
+        if stalls(minute) {
+            seen.out_of_order = LOSSY;
+            seen.near_lost = i64::from(second % 20 == 0);
+        }
+    }));
+    assert_eq!(local["place"], "local-uplink-or-operator");
+    assert!(!local["reasons"].contains(open), "{local:?}");
+}
+
+/// Bursts of loss leave few segments out of order: 3 % here. The near pings
+/// that got lost confirm them, unless they always do.
+#[test]
+fn lost_pings_confirm_a_loss_under_five_percent() {
+    let judge = |tag: &str, ooo: u64, near: [i64; 2]| {
+        judged(tag, |minute, second, seen| {
+            let inside = stalls(minute);
+            seen.out_of_order = if inside { ooo } else { 0 };
+            let every = near[usize::from(inside)];
+            seen.near_lost = i64::from(every > 0 && second % every == 0);
+        })
+    };
+    let local = ("network".to_owned(), "local-uplink-or-operator".to_owned());
+    let open = ("undetermined".to_owned(), "-".to_owned());
+    // Three pings of 300 in each stalled minute, none elsewhere.
+    assert_eq!(judge("lag-confirmed", 1, [0, 20]), local);
+    // One of the two alone.
+    assert_eq!(judge("lag-unconfirmed", 1, [0, 0]), open);
+    assert_eq!(judge("lag-pings-alone", 0, [0, 20]), open);
+    // A near target that answers no more than so many pings a second.
+    assert_eq!(judge("lag-rate-limit", 1, [20, 20]), open);
 }
