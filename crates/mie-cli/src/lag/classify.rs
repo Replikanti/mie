@@ -402,8 +402,9 @@ impl Signals<'_> {
             || (outage && lost > 0 && self.excess(&self.sum, Minute::drops) >= lost)
     }
 
-    /// N4: a loss below N1 that the near pings confirm. Bursts of loss leave
-    /// few segments out of order for each lost one, and lose pings as often.
+    /// N4: a loss that N1 does not take, and that the near pings confirm.
+    /// Bursts of loss leave few segments out of order for each lost one, and
+    /// lose pings as often.
     fn confirmed_loss(&self) -> bool {
         let Some(usual) = self.usual else {
             return false;
@@ -411,9 +412,7 @@ impl Signals<'_> {
         let sum = &self.sum;
         let near = &sum.probes[0];
         let share = (usual.out_of_order, usual.segments);
-        let below = !reaches(sum.out_of_order, sum.segments, LOSS_PERMILLE);
-        below
-            && sum.lossy()
+        sum.lossy()
             && stands_out(sum.out_of_order, sum.segments, share, CLEAN_PERMILLE)
             && !self.any(|m| self.excess(m, Minute::drops) > 0)
             && self.covers(Minute::lossy)
@@ -779,16 +778,17 @@ pub(super) fn classify(stalled: &[Stalled], usual: &Usual) -> Verdict {
         let covered = signals.covers(|m| {
             (lossy && m.lossy()) || signals.unusual_outage(m) || (queue && signals.near_queue(m))
         });
-        return if covered {
+        if covered {
             let (place, mut why) = signals.place();
             if matches!(place, Place::Unseen | Place::Undetermined) {
                 why += "; this does not say whether the uplink is the cause";
             }
-            end(Class::Network, Some(place), why)
-        } else {
+            return end(Class::Network, Some(place), why);
+        }
+        if !signals.confirmed_loss() {
             let part = "but not in every stalled minute, or no more than in unstalled ones";
-            end(Class::Undetermined, None, part.to_owned())
-        };
+            return end(Class::Undetermined, None, part.to_owned());
+        }
     }
     if signals.confirmed_loss() {
         let (place, why) = signals.place();
@@ -1473,7 +1473,7 @@ mod tests {
                 lose(&mut m.probes[0], lost);
             })
         };
-        // 19, 20, 99 of 2 000; from 100 on N1 needs no ping.
+        // 19, 20, 99 of 2 000; from 100 on N1 needs no ping here.
         assert_eq!(with(19, 2), open);
         assert_eq!(with(20, 2), local);
         assert_eq!(with(99, 2), local);

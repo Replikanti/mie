@@ -102,7 +102,7 @@ data segments of the depth connection.
 | H3 | The host dropped packets | Drops at its sockets (`TCPBacklogDrop`, `TCPRcvQDrop`, `RcvPruned`) ≥ 1 % of the segments over the usual share, and depth segments out of order (≥ 1 %) in the same minutes | October stalled from about 1 % of late `markPrice` messages on. The drops are counted for all sockets, so depth has to show them too. Drops before the sockets and at the uplink never make a "host": they hit pings as well, and a host stall loses none (D6.4) |
 | N1 | Loss | Out-of-order share ≥ 5 % | 16 % at the mildest loss that stalled the test link, 0 % without loss |
 | N2 | Path down | A *wide* minute (`markPrice` silent or ≥ 10 s late), and near loss ≥ 50 % or the uplink down | 10 s: the largest `markPrice` lag of the narrow s4 minutes was 3.6 s. 50 %: a loss that high caps a connection near 10 kB/s at 240 ms RTT, under half of the 26 kB/s depth needs, so nothing gets through; October's loss was 1 to 6 %. Lower, a lossy path is called dead, which N1 judges better; higher, an outage of half a minute is missed |
-| N4 | A small loss that the near pings confirm (*added*) | Out-of-order share 1 % to 5 % and 1 % over the usual, near loss ≥ 0.5 % and three standard errors over the usual, no host signal, no drop over the usual | See "Two observations of a small loss" in D5 |
+| N4 | A small loss that the near pings confirm (*added*) | N1 does not hold, out-of-order share ≥ 1 % and 1 % over the usual, near loss ≥ 0.5 % and three standard errors over the usual, no host signal, no drop over the usual | See "Two observations of a small loss" in D5 |
 | N3 | A queue on the path | Near median RTT ≥ 200 ms over the usual (depth connection: its largest RTT) | Chosen, not measured: a shared queue that makes depth a second late adds a second, and the near RTT of the capture host's mobile uplink moved between 10 and 69 ms over 71 replies. The kernel smooths the depth connection's RTT (an eighth of each new sample, one in 30 s), so there the median would hide a queue |
 | X | None of these | Out-of-order share < 1 %, near and far loss < 0.2 %, and all of D6 | A loss of 0.2 % caps a connection near 160 kB/s at 240 ms RTT, above the busiest tenth of the FOMC minutes (100 kB/s) |
 
@@ -174,7 +174,9 @@ second loses a constant share, which cancels out against the usual one; the
 number of lost pings still scatters, so it also has to be three standard
 errors over the usual. At 6.7 % usual loss and 1 200 pings that is 2.3 %
 more instead of 0.5 %. **This was decided before the first capture**, on
-the model alone. The 5 % of N1 stays as it is.
+the model alone. The 5 % of N1 stays as it is, and N4 has no upper end:
+N1 asks for 5 % over the usual share, so a share just above 5 % can miss
+it, and more loss must not take away a class that less loss had.
 
 Evidence for fewer than 95 % of an episode's seconds is *undetermined*:
 three missing seconds a minute are ordinary jitter, more can hide a pause.
@@ -316,10 +318,10 @@ with four seeds. *Network* before and after N4, of the episodes drawn:
 |---|---|---|---|
 | s3, 6.07 % | 52 → 52 of 52 | 52 → 52 | 52 → 52 |
 | s4, 3.31 % | 20 → 20 of 20 | 20 → 20 | 19 → 19 |
-| s1r, 1.44 % | 20 → 20 of 20 | 20 → 20 | 8 → 15 |
-| s2r, 0.98 % | 40 → 40 of 40 | 27 → 27 | 2 → 11 |
+| s1r, 1.44 % | 20 → 20 of 20 | 20 → 20 | 8 → 16 |
+| s2r, 0.98 % | 40 → 40 of 40 | 27 → 29 | 2 → 14 |
 
-Together 332 → 348 of 396; every other one ends *undetermined*, none as
+Together 332 → 354 of 396; every other one ends *undetermined*, none as
 another class. The counts are asserted in the test, so a change of the rule
 that moves them shows. How bursty October's loss was is not known.
 
@@ -335,8 +337,6 @@ them is a reason to loosen the rule.
   or too few pings lost in a short episode (D7, the lower right of the
   model). An episode of three stalled minutes or fewer has no place, and so
   no N4 either.
-- An out-of-order share of 5 % or more that is less than 5 % over the usual:
-  N1 refuses it, and N4 ends at 5 %.
 - Any drop over the usual share beside a small loss, and more drops beside a
   large one (D5). A host whose steady drops scatter from minute to minute
   is hit by this too.
@@ -403,6 +403,20 @@ them is a reason to loosen the rule.
 
 ## Accept when
 
-A stall episode of a later capture is classified, or five US sessions
-that count passed without one (#236, criterion 3). The outcome is recorded
-here.
+A stall episode of a later capture is classified, or five US sessions that
+count passed without one (#236, criterion 3). The outcome is recorded here.
+
+**When the sessions end** (owner's decision, 2026-12-22). They end early
+only with an episode whose cause is classified and, for a network cause,
+whose place is known: the local uplink or its operator, or transit. The
+question behind the measurement is whether #106 needs another uplink, and a
+network class without a place does not answer it.
+
+- A network class with the place *undetermined* or *not seen by pings* is
+  recorded, and the sessions go on, but not past the five agreed ones:
+  2026-12-28, 12-29, 12-30, 2027-01-04 and 01-05.
+- If such an episode is all there is by then, it meets criterion 3 as a
+  classified episode. The outcome then says plainly that the place is
+  unknown and that the uplink question of #106 stays open.
+- The plan's rule that a session which does not count adds a trading day, up
+  to 8 sessions, applies only while no episode has been classified.
