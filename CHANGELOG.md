@@ -17,11 +17,11 @@ is marked **Breaking:** under `Changed`. Releases are cut as described in
   `E`, over the messages received in `[--from, --to)`: count, p50, p99, max,
   messages over 400 ms, payload bytes. Stalled minutes (depth p99 of 1 s or
   more, or a whole minute of a run without a depth record) are grouped into
-  episodes. In a run without a `run_end` (killed, or still running) a minute
-  whose records may never have reached the store is printed as `unknown`,
-  not as a stall. The output is TSV without a path in it, the command only reads,
-  and it works on every stored live run. An addendum to ADR-032 corrects
-  two statements about the October sessions of #99. Not every stream was
+  episodes. In a run without a clean `run_end` (killed, failed, or still
+  running) a minute whose records may never have reached the store is
+  printed as `unknown`, not as a stall. The output is TSV without a path in
+  it, the command only reads, and it works on every stored live run. An
+  addendum to ADR-032 corrects two statements about the October sessions of #99. Not every stream was
   late as a whole: in 477 of the 480 stalled minutes with depth data the
   medians of `markPrice` and `kline_1m` stayed normal, although in 305 of
   the 480 at least one other stream also had a p99 of 1 s or more (80 of

@@ -27,10 +27,11 @@
 //! stream: a pass that was cut short, or a rotation by size, seals one
 //! stream and not the others. The boundary errs towards unknown: a pass
 //! with nothing to seal writes no line, so an outage that lasts until the
-//! kill is unknown too. A run with a `run_end` sealed everything before it,
-//! and all of its span counts. The exception is a capture that a failed
-//! write or seal stopped: it has a `run_end` with exit code 1, and its lost
-//! tail reads as silence.
+//! kill is unknown too. A run whose `run_end` has exit code 0 sealed
+//! everything before it, and all of its span counts. Any other `run_end`
+//! ends the span but proves no last seal pass: a failed write or seal stops
+//! the capture with exit code 1 and loses the tail. Such a run, and one
+//! whose exit code cannot be read, is known up to its last `sealed` line.
 //!
 //! **Selection.** Raw files are selected by event time, which is not the
 //! receive time: the window is widened by [`BEFORE_MS`] and [`AFTER_MS`] and
@@ -39,8 +40,8 @@
 //! **Definitions.**
 //!
 //! - *Unknown* minute of a stream: no record in the store, and part of the
-//!   run's time in it lies after the last seal pass of a run without
-//!   `run_end`. It prints `n` `unknown`, is never silent, stalled or wide,
+//!   run's time in it lies after the last seal pass of a run that did not end
+//!   cleanly. It prints `n` `unknown`, is never silent, stalled or wide,
 //!   and never lies inside an episode.
 //! - *Silent* minute of a stream: no record, although the known span of a
 //!   run that captured the stream, and the window, cover the whole minute. A
@@ -241,6 +242,8 @@ struct Span {
     end: i64,
     /// `run_end` was read: a replication line after it does not move `end`.
     ended: bool,
+    /// That `run_end` has exit code 0, so the run sealed all it received.
+    clean: bool,
     /// The last `sealed` line.
     sealed: Option<i64>,
     /// The streams its `run_start` lists.
@@ -258,7 +261,7 @@ impl Span {
     /// received (module docs); `None` when no part of the run is that well
     /// known.
     fn known_until(&self) -> Option<i64> {
-        if self.ended {
+        if self.clean {
             Some(self.end)
         } else {
             self.sealed
@@ -291,11 +294,13 @@ fn spans(journal: &[u8], source: &str, symbol: &str) -> BTreeMap<String, Span> {
                 start: at,
                 end: at,
                 ended: false,
+                clean: false,
                 sealed: None,
                 streams: BTreeSet::new(),
             });
             span.end = at;
             span.ended = false;
+            span.clean = false;
             let listed = value["streams"].as_array().into_iter().flatten();
             span.streams.extend(
                 listed
@@ -307,6 +312,7 @@ fn spans(journal: &[u8], source: &str, symbol: &str) -> BTreeMap<String, Span> {
         {
             span.end = at;
             span.ended = kind == "run_end";
+            span.clean = span.ended && value["exit_code"].as_i64() == Some(0);
             if kind == "sealed" {
                 span.sealed = Some(at);
             }
@@ -622,6 +628,7 @@ mod tests {
             start,
             end,
             ended: true,
+            clean: true,
             sealed: None,
             streams: BTreeSet::from([BinanceStream::MarkPrice, BinanceStream::Depth]),
         }
@@ -736,12 +743,19 @@ mod tests {
         serde_json::json!({"type": kind, "run_id": run, "at_ms": at_ms})
     }
 
+    /// The `run_end` of a clean run.
+    fn run_end(run: &str, at_ms: i64) -> Value {
+        let mut end = line("run_end", run, at_ms);
+        end["exit_code"] = serde_json::json!(0);
+        end
+    }
+
     #[test]
     fn a_run_ends_at_run_end_or_at_its_last_line() {
         let mut bytes = journal(&[
             line("run_start", "a", 100),
             line("stats", "a", 200),
-            line("run_end", "a", 300),
+            run_end("a", 300),
             // The final replication pass lands after `run_end`.
             line("replication", "a", 900),
             line("run_start", "b", 1_000),
@@ -774,9 +788,18 @@ mod tests {
             parsed["a"].streams,
             BTreeSet::from([BinanceStream::OpenInterest, BinanceStream::Depth])
         );
-        lines.push(line("run_end", "a", 950));
-        let parsed = spans(&journal(&lines), "binance-um", "BTCUSDT");
-        assert_eq!(parsed["a"].known_until(), Some(950));
+        let mut known_after = |run_end: Value| {
+            lines.push(run_end);
+            let parsed = spans(&journal(&lines), "binance-um", "BTCUSDT");
+            lines.pop();
+            (parsed["a"].end, parsed["a"].known_until())
+        };
+        assert_eq!(known_after(run_end("a", 950)), (950, Some(950)));
+        // Not clean, or not known to be: it may have sealed nothing more.
+        assert_eq!(known_after(line("run_end", "a", 950)), (950, Some(700)));
+        let mut failed = run_end("a", 950);
+        failed["exit_code"] = serde_json::json!(1);
+        assert_eq!(known_after(failed), (950, Some(700)));
     }
 
     /// The boundary is exact: a minute is known once the seal pass came at
@@ -787,6 +810,7 @@ mod tests {
             let mut s = Series::new();
             let run = Span {
                 ended: false,
+                clean: false,
                 sealed: Some(sealed),
                 ..span(0, 3 * MIN - 1)
             };

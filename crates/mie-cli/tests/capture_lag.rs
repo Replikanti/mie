@@ -622,6 +622,38 @@ fn the_unsealed_tail_of_a_killed_run_is_unknown() {
 }
 
 #[test]
+fn the_lost_tail_of_a_failed_run_is_unknown() {
+    // A failed write or seal stops the capture without a last seal pass, and
+    // `run_end` says so. Without a readable exit code nothing says that the
+    // run sealed its tail.
+    for exit_code in [json!(1), json!(-1), json!("0"), Value::Null] {
+        let dir = TempDir::new("lag-failed");
+        let config = config(dir.path());
+        let mut failed = end(RUN, T0 + 9 * MIN - 1);
+        failed["exit_code"] = exit_code;
+        let journal = [
+            start(RUN, T0, &ALL_WS),
+            sealed(RUN, T0 + 5 * MIN),
+            failed,
+            // The final replication pass; the run ended before it.
+            json!({"type": "replication", "run_id": RUN, "at_ms": T0 + 12 * MIN}),
+        ];
+        write(&config, every_stream(0..5), &journal);
+        let (pass, text) = capture_lag(&config, T0, T0 + HOUR);
+        assert!(pass, "{text}");
+        assert!(rows(&text, "EPISODE").is_empty(), "{text}");
+        assert_eq!(
+            pick(
+                &session(&text),
+                &["minutes", "stalled", "silent", "unknown", "wide"]
+            ),
+            ["9", "0", "0", "4", "0"],
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn another_streams_later_file_does_not_prove_depth_silence() {
     // Killed inside a seal pass: `aggTrade` was sealed up to minute 7, depth
     // was not, and no `sealed` line says the pass was complete.

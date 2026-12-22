@@ -59,8 +59,9 @@ USAGE:
         record; stalled minutes with at most two others between them form
         one EPISODE row (kind short for a single one). One SESSION row sums
         the window up. Only sealed files are read: in a run without a
-        run_end (killed, or still running) a minute after its last seal
-        pass prints n unknown when it has no record, and is never stalled.
+        clean run_end (killed, failed, or still running) a minute after its
+        last seal pass prints n unknown when it has no record, and is never
+        stalled.
         The streams are those each run journaled, not the configuration's.
         Reads only, and prints no path. Exits 0; 1, with a FAIL: <reason>
         line, when no capture run was up in the window, a run captured no
