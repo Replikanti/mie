@@ -11,6 +11,7 @@
 - Amended: 2026-10-10 (#74)
 - Amended: 2026-10-10 (#77)
 - Amended: 2026-12-11 (#99)
+- Amended: 2026-12-22 (#236)
 
 ## Context
 
@@ -685,3 +686,84 @@ diffs pushed while synced, which do not depend on H, reached p99 812 ms,
 p99.99 2399 ms and a maximum of 65 861 ms (a stall); diffs released after
 a resync reached 2273 ms. In the FOMC session alone the maximum was
 771 ms.
+
+## Justification addendum (2026-12-22)
+
+Added for #236. Like the three addenda above, it changes no value,
+threshold, acceptance criterion or normative statement. D6 keeps 2000 ms.
+
+### a. Scope
+
+It corrects two statements of the 2026-12-11 addendum about the October
+sessions of #99: that every stream reached the host late at the same time,
+and that the US sessions covered 34.882 h. The earlier text stays as it was
+written. The errors were found while planning #236
+(<https://github.com/Replikanti/mie/issues/236#issuecomment-7937730734>);
+the figures below were then read from the stored runs with
+`mie capture-lag`. Its lag is the host's receive time minus the exchange's
+push time `E`; the 2026-12-11 addendum subtracted `event_time`, which is
+`T` on depth. Each figure is marked *measured* (read from the stored runs),
+*computed* (from figures already posted) or *inferred* (a conclusion).
+
+### b. The depth connection stalled alone
+
+Section c of the 2026-12-11 addendum says that in the October sessions
+"every stream reached the host late at the same time", and speaks of "a
+stall in which every connection stops". That is wrong for most stalled
+minutes. A minute is stalled when its depth lag has a p99 of 1 s or more,
+or when no depth message arrived in it. The four October sessions have 570
+stalled minutes (all counts measured):
+
+- **480 with depth messages.** In 477 of them the median lag of the minute
+  stayed normal on both `markPrice` (below 250 ms) and `kline_1m` (below
+  350 ms). The other three are 2026-10-14 13:42 UTC, an outage of the
+  whole path of about a minute, 2026-10-14 19:13 UTC, and 2026-10-15
+  16:09 UTC, where only the `kline_1m` median was over its bound, at
+  351 ms. `aggTrade` had a median above 1 s in 27 of the 480.
+- **90 without any message on any stream.** Here the whole path was down:
+  2026-10-14 from 15:46 to 15:51 UTC (connect timeouts), and the last 84
+  minutes of the 2026-10-20 session (section c).
+
+The comment linked above counts 476 of 479; the numbers here replace it.
+
+**Where the error came from.** The addendum set the receive lag against a
+depth *lateness* p99 of 812 ms and read the small lateness as a delay
+common to all streams. That p99 counts only diffs pushed while the book was
+synced, which in the 2026-10-15 session were 177 714 of 242 517. Over all
+diffs of that session the lag has a p99 of 37.1 s, and 26 % of them
+(63 966) are over 2 s late (measured; the counts are the #99 replay
+harness's).
+
+**The cause stays open.** The figures support packet loss that caps the one
+connection that carries the most data (inferred). Where on the path is not
+known, and no socket data was kept in October. #236 tracks it.
+
+### c. The covered hours
+
+- **Measured:** on 2026-10-20 the host's data connection dropped at
+  18:36 UTC and did not come back before the session ended at 20:00 UTC.
+- **Why it was counted.** Covered hours are window hours minus depth
+  `Disconnected` gaps, and a gap line is written only when the stream
+  resumes. It never did, so these 84 minutes counted as covered.
+- **Computed, not re-measured:** the US sessions covered about 33.5 h, not
+  34.882 h, and the book was unsynced for about 10.9 % of them (13 084 s),
+  not 10.4 % ("about 10 %" in section c there).
+
+`mie capture-lag` shows no message on any stream from 18:36 to 19:59 UTC.
+Every rate per covered hour in the 2026-12-11 addendum that includes the
+2026-10-20 session is too low for the same reason. They are not restated
+one by one, because no decision turns on them (section d).
+
+### d. Why 2000 ms still holds
+
+- **R2** fired at 323 desyncs against a limit of 11. Fewer covered hours
+  can only lower that limit, so the verdict is the same.
+- **R3** looked for a hold-back with at most 7 desyncs. Fewer covered hours
+  can only lower that number too, and the best grid value left 149.
+- **The reason for keeping 2000 ms** does not need every stream to stall:
+  even 10 000 ms leaves 149 desyncs, at the price of 10 s on every live
+  event. That holds whether one connection falls behind or all do.
+
+`mie capture-lag` prints the per-minute lag of every WebSocket stream of a
+stored run, so statements like the ones corrected here can be checked
+against the raw store.

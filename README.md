@@ -58,7 +58,7 @@ enforces the boundary (ADR-025):
 | [`mie-adapter-fs`](crates/mie-adapter-fs) | Research result store: append-only, read-only result files with SHA-256 trailers, keyed by experiment, pipeline and, for state-reading pipelines, engine (ADR-040, ADR-052). |
 | [`mie-adapter-duckdb`](crates/mie-adapter-duckdb) | Research views over one conditional outcome dataset in a pinned, bundled DuckDB without extension downloads: the tables, `labeled` and `outcome_summary(n_min)` (ADR-004, ADR-057), plus a study's own committed queries over them (ADR-058). |
 | `mie-adapter-*` *(planned)* | Telegram, LLM operators, backtest engine. |
-| [`mie-cli`](crates/mie-cli) | Composition root, the `mie` binary: wires adapters to ports. Today `ingest`, `capture-report`, `archive-import` / `archive-verify` / `archive-kline-check`, `replay`, `equivalence`, `experiment validate` / `experiment run`, `conditional build` / `conditional verify` / `conditional query` / `conditional views` and the alert dry-run `alerts replay` / `alerts report` (ADR-059); Telegram delivery follows. |
+| [`mie-cli`](crates/mie-cli) | Composition root, the `mie` binary: wires adapters to ports. Today `ingest`, `capture-report`, `capture-lag`, `archive-import` / `archive-verify` / `archive-kline-check`, `replay`, `equivalence`, `experiment validate` / `experiment run`, `conditional build` / `conditional verify` / `conditional query` / `conditional views` and the alert dry-run `alerts replay` / `alerts report` (ADR-059); Telegram delivery follows. |
 
 First milestone data path (brief §19):
 
@@ -102,6 +102,9 @@ cargo run --release -p mie-cli -- ingest --config crates/mie-cli/ingest.example.
 cargo run --release -p mie-cli -- capture-report \
     --config crates/mie-cli/ingest.example.toml --from <epoch ms> --to <epoch ms>
 ```
+
+`mie capture-lag`, with the same options, prints the receive lag of the
+window per minute and stream and lists its delivery stalls (#236).
 
 With a `[history]` section (ADR-052), a run that starts at or after the
 cutover warm-starts its engine from the history chain through its

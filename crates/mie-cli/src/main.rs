@@ -14,6 +14,7 @@ use mie_cli::config::{ArchiveConfig, IngestConfig};
 use mie_cli::equivalence::{self, EquivalenceRequest};
 use mie_cli::experiment::{self, ExperimentPipeline, ExperimentRequest};
 use mie_cli::ingest::{self, Transports};
+use mie_cli::lag;
 use mie_cli::replay::{self, ReplayRequest, ReplaySource};
 use mie_cli::report;
 use mie_cli::store;
@@ -47,6 +48,19 @@ USAGE:
         trade-id continuity, disconnects as gaps, clean shutdown, journal
         totals, and per-stream LateEvent fraction (default limit 0: any
         late event fails). Prints PASS or FAIL; exits 0 on PASS, 1 on FAIL.
+
+    mie capture-lag --config <path> --from <ms> --to <ms>
+        Print the receive lag (host receive time minus the exchange's push
+        time E) of the messages received in [from, to) (UTC epoch ms) as
+        TSV, one LAG row per minute and WebSocket stream: messages, p50,
+        p99, max, messages over 400 ms, payload bytes and messages without
+        a push time. A minute is stalled when the depth p99 is 1000 ms or
+        more, or when a run was up for the whole minute without a depth
+        record; stalled minutes with at most two others between them form
+        one EPISODE row (kind short for a single one). One SESSION row sums
+        the window up. Reads only, and prints no path. Exits 0; 1, with a
+        FAIL: <reason> line, when no capture run was up in the window, a
+        run has no record in it or a record's run is not in the journal.
 
     mie archive-import --config <path> --from <YYYY-MM-DD> --to <YYYY-MM-DD>
                        [--streams <a,b,...>] [--dry-run]
@@ -620,6 +634,17 @@ fn dispatch(args: &[String]) -> Result<ExitCode, String> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Some("capture-lag") => {
+            let options = Options::parse(&args[1..], &["--config", "--from", "--to"], &[])?;
+            let config =
+                IngestConfig::load(&options.path("--config")?).map_err(|e| e.to_string())?;
+            let (from, to) = (options.millis("--from")?, options.millis("--to")?);
+            if from >= to {
+                return Err(format!("--from {from} must be below --to {to}"));
+            }
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            Ok(exit(lag::run(&config, from, to, &mut out)?))
         }
         Some("archive-import") => {
             let options = Options::parse(
