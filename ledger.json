@@ -2645,16 +2645,16 @@
    "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
    "epic": null,
    "order": 103,
-   "state": "implementing",
+   "state": "pr-review",
    "owner": "5e9a004f",
    "user": "ylohnitram",
    "machine": "df82df",
    "session": true,
    "dispatched": true,
    "parked": null,
-   "pr": null,
+   "pr": 239,
    "note": "",
-   "updated_at": "2026-12-22T09:40:59+00:00",
+   "updated_at": "2026-12-22T13:43:49+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2666,14 +2666,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T17:37:51+00:00",
-   "issue": 224,
-   "from": "blocked",
-   "to": "ready",
-   "by": "sync",
-   "note": null
-  },
   {
    "at": "2026-11-15T17:39:33+00:00",
    "issue": 219,
@@ -3065,6 +3057,14 @@
    "to": "implementing",
    "by": "5e9a004f",
    "note": null
+  },
+  {
+   "at": "2026-12-22T13:43:49+00:00",
+   "issue": 236,
+   "from": "implementing",
+   "to": "pr-review",
+   "by": "5e9a004f",
+   "note": null
   }
  ],
  "open": [
@@ -3092,7 +3092,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-22T09:40:59+00:00",
+ "updated_at": "2026-12-22T13:43:49+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3103,7 +3103,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1797914384,
+  "at": 1797947029,
   "private": false
  },
  "profiles": {
