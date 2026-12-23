@@ -255,7 +255,9 @@ fn script_tells_sent_from_received() {
     let after = counts(&interface);
     let [received, sent] = [0, 1].map(|i| before[i]..=after[i]);
     if received.contains(sent.start()) || sent.contains(received.start()) {
-        eprintln!("no interface tells the two counts apart");
+        // A pass in CI has to mean that the counts were compared.
+        let ci = std::env::var_os("CI").is_some();
+        assert!(!ci, "no interface tells the two counts apart");
         return;
     }
     let ticks: Vec<Vec<&str>> = text

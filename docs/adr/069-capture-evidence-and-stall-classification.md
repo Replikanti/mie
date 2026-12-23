@@ -172,8 +172,10 @@ pings). As for every signal, each stalled minute or the one before it has
 to show the loss (D6.2). A near target that answers only so many pings a
 second loses a constant share, which cancels out against the usual one; the
 number of lost pings still scatters, so it also has to be three standard
-errors over the usual. At 6.7 % usual loss and 1 200 pings that is 2.3 %
-more instead of 0.5 %. **This was decided before the first capture**, on
+errors over the usual. Three, because by the normal approximation chance
+alone passes that about once in 740 episodes, and two about once in 44; a
+higher bar only misses more small losses. At 6.7 % usual loss and 1 200
+pings that is 2.3 % more instead of 0.5 %. **This was decided before the first capture**, on
 the model alone. The 5 % of N1 stays as it is, and N4 has no upper end:
 N1 asks for 5 % over the usual share, so a share just above 5 % can miss
 it, and more loss must not take away a class that less loss had.
@@ -238,11 +240,12 @@ those of D3 to D5; the one of guard 3 is derived there.
    from 1 % out of order on, the bound of "no loss" in X: the episode as a
    whole has to reach 5 %, and single minutes scatter around that. A higher
    bar loses episodes with a mild minute; a lower one counts reordering.
-3. **A pause is the capture's too.** During the gap between two ticks no
-   message and no reply arrived, but for its first second, in which the
-   pause may not have begun yet. And no ping was sent: its numbers stand
-   still in a pause and run on through a blackout. More than six requests
-   (that second's five, and one after it) mean the host was running.
+3. **A pause is the capture's too.** No message and no reply arrived for
+   all of the gap between two ticks but one second: the pause may begin
+   up to a second after the last tick, and what waited can arrive just
+   before the next. And no ping was sent: its numbers stand still in a
+   pause and run on through a blackout. More than six requests (one
+   second's five, and one after it) mean the host was running.
 4. **"Host" has no trace of the network beside it.** Near and far loss are
    under 0.2 % or no more than that over the usual; no minute shows a queue
    to either target or on the depth connection; the uplink was up, and the
