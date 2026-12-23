@@ -2669,7 +2669,7 @@
    "title": "docs: split the 19 markdown files over 32,768 bytes so an agent loads each file whole, and check the limit in CI",
    "epic": null,
    "order": 104,
-   "state": "claimed",
+   "state": "stopped",
    "owner": "9d7c20cf",
    "user": "ylohnitram",
    "machine": "df82df",
@@ -2677,8 +2677,8 @@
    "dispatched": true,
    "parked": null,
    "pr": null,
-   "note": "",
-   "updated_at": "2026-12-23T11:17:44+00:00",
+   "note": "scout RESCOPE: size::large, planner must decompose into sub-issues first; CHANGELOG part overlaps open PR #240",
+   "updated_at": "2026-12-23T11:19:00+00:00",
    "priority": "P3",
    "size": "large",
    "deps": [],
@@ -2688,14 +2688,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T18:30:33+00:00",
-   "issue": 219,
-   "from": "claimed",
-   "to": "plan-review",
-   "by": "956478e4",
-   "note": null
-  },
   {
    "at": "2026-11-15T19:24:34+00:00",
    "issue": 219,
@@ -3087,6 +3079,14 @@
    "to": "claimed",
    "by": "9d7c20cf",
    "note": "dispatched"
+  },
+  {
+   "at": "2026-12-23T11:19:00+00:00",
+   "issue": 242,
+   "from": "claimed",
+   "to": "stopped",
+   "by": "9d7c20cf",
+   "note": "scout RESCOPE: size::large, planner must decompose into sub-issues first; CHANGELOG part overlaps open PR #240"
   }
  ],
  "open": [
@@ -3115,7 +3115,7 @@
   236,
   242
  ],
- "updated_at": "2026-12-23T11:18:14+00:00",
+ "updated_at": "2026-12-23T11:19:00+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
