@@ -1337,6 +1337,28 @@ fn unknown_minutes_are_no_evidence() {
     assert_eq!(session(&report)["unknown"], "6");
 }
 
+/// `markPrice` ten seconds late: the path stood still for all streams, so
+/// the minute does not show what is usual, whatever depth did in it.
+#[test]
+fn a_wide_minute_is_not_a_usual_one() {
+    let records = capture(MINUTES, |minute, second| {
+        let depth = if STALLED.contains(&minute) {
+            2_000
+        } else {
+            100
+        };
+        let mark = if (minute, second) == (1, 30) {
+            10_000
+        } else {
+            120
+        };
+        (depth, mark)
+    });
+    let fixture = Fixture::new("lag-wide", records, &stalled_journal());
+    let coverage = rows(&fixture.report(&evidence(quiet)), "COVERAGE");
+    assert_eq!(coverage[0]["usual_minutes"], "5");
+}
+
 #[test]
 fn a_restart_has_one_evidence_file_per_run() {
     // The second half of the run's evidence comes from a new script.

@@ -74,6 +74,29 @@ fn gone_within(address: &str, limit: Duration) -> bool {
     true
 }
 
+/// Puts a stand-in for `tool`, a shell script, into the new directory `bin`.
+fn stand_in(bin: &Path, tool: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir(bin).unwrap();
+    std::fs::write(bin.join(tool), format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(bin.join(tool), PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// What the script writes for this process in two seconds, with the tools
+/// in `bin` before the others.
+fn two_seconds(bin: &Path, out: &Path, near: &str, far: &str) -> String {
+    let path = std::env::var("PATH").unwrap();
+    let mut child = command(std::process::id(), out, near, far)
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let pid = child.id().to_string();
+    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    assert!(ends_within(&mut child, Duration::from_secs(3)));
+    std::fs::read_to_string(out).unwrap()
+}
+
 /// A loopback connection whose receiving end is never read: the sender, the
 /// receiver, and the receiver's local port.
 fn unread_socket() -> (TcpStream, TcpStream, u16) {
@@ -184,36 +207,68 @@ fn script_samples_unread_socket() {
 /// could not read them. Only the first is a zero.
 #[test]
 fn script_tells_a_zero_from_nothing() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new("evidence-zero");
     let own = std::process::id();
     let bin = dir.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
     let line = |port: u16, info: &str| {
         format!("0 0 127.0.0.1:{port} 127.0.0.1:9 users:((\"x\",pid={own},fd=3)){info}\n")
     };
     let read = line(50_001, " cubic rtt:1.5/0.7 bytes_received:9 segs_in:4");
     let not_read = line(50_002, "");
     // It names rcv_ooopack, as an `ss` that knows the counter does.
-    let ss = format!("#!/bin/sh\n# rcv_ooopack\ncat <<'END'\n{read}{not_read}END\n");
-    std::fs::write(bin.join("ss"), ss).unwrap();
-    std::fs::set_permissions(bin.join("ss"), PermissionsExt::from_mode(0o755)).unwrap();
-    let path = std::env::var("PATH").unwrap();
+    let ss = format!("# rcv_ooopack\ncat <<'END'\n{read}{not_read}END");
+    stand_in(&bin, "ss", &ss);
     let out = dir.path().join("evidence.tsv");
-    let mut child = command(own, &out, "127.0.0.67", "127.0.0.68")
-        .env("PATH", format!("{}:{path}", bin.display()))
-        .spawn()
-        .unwrap();
-    std::thread::sleep(Duration::from_secs(2));
-    let pid = child.id().to_string();
-    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
-    assert!(ends_within(&mut child, Duration::from_secs(3)));
-    let text = std::fs::read_to_string(&out).unwrap();
+    let text = two_seconds(&bin, &out, "127.0.0.67", "127.0.0.68");
     assert!(
         text.contains("\tsock\t50001\t0\t0\t0\t9\t0\t1500\n"),
         "{text}"
     );
     assert!(text.contains("\tsock\t50002\t0\t-\t-\t-\t-\t-\n"), "{text}");
+}
+
+/// Loopback receives what it sends, so the two counts are told apart on
+/// another interface of the host, where they are far from each other. A
+/// host without one checks nothing here; the runners of CI have one.
+#[test]
+fn script_tells_sent_from_received() {
+    let count = |interface: &Path, name: &str| -> u64 {
+        let file = interface.join("statistics").join(name);
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        text.trim().parse().unwrap_or(0)
+    };
+    let counts = |interface: &Path| [count(interface, "rx_bytes"), count(interface, "tx_bytes")];
+    let interfaces = std::fs::read_dir("/sys/class/net").unwrap();
+    let Some(interface) = interfaces
+        .map(|entry| entry.unwrap().path())
+        .max_by_key(|path| counts(path)[0].abs_diff(counts(path)[1]))
+    else {
+        return;
+    };
+    let dir = TempDir::new("evidence-sent");
+    let bin = dir.path().join("bin");
+    let name = interface.file_name().unwrap().to_str().unwrap();
+    stand_in(&bin, "ip", &format!("echo '127.0.0.69 dev {name} uid 0'"));
+    let before = counts(&interface);
+    let out = dir.path().join("evidence.tsv");
+    let text = two_seconds(&bin, &out, "127.0.0.69", "127.0.0.70");
+    let after = counts(&interface);
+    let [received, sent] = [0, 1].map(|i| before[i]..=after[i]);
+    if received.contains(sent.start()) || sent.contains(received.start()) {
+        eprintln!("no interface tells the two counts apart");
+        return;
+    }
+    let ticks: Vec<Vec<&str>> = text
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .filter(|fields: &Vec<&str>| fields.get(1) == Some(&"sys"))
+        .collect();
+    assert!(!ticks.is_empty(), "{text}");
+    for tick in ticks {
+        let bytes = [12, 13].map(|field| tick[field].parse::<u64>().unwrap());
+        assert!(received.contains(&bytes[0]), "{bytes:?} {received:?}");
+        assert!(sent.contains(&bytes[1]), "{bytes:?} {sent:?}");
+    }
 }
 
 #[test]

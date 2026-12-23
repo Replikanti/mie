@@ -1178,6 +1178,7 @@ mod tests {
         // The minute before the first stalled one can hold the cause.
         for change in [
             (|m| *m = Minute::default()) as fn(&mut Minute),
+            |m| m.seconds = 56,
             h1,
             pause,
             n1,
@@ -1440,6 +1441,12 @@ mod tests {
         let mut one = episode(4, |m| m.out_of_order = 800);
         (one[1].now.link_drops, one[1].now.out_of_order) = (4, 120);
         assert_eq!(classify(&one, &usual()).class, Class::Undetermined);
+        // All in a minute that shows no loss, beside loss in the others: a
+        // drop can show in the next minute.
+        let mut before = episode(4, |m| m.out_of_order = 320);
+        (before[1].now.link_drops, before[1].now.out_of_order) = (100, 0);
+        before[2].before = before[1].now.clone();
+        assert_eq!(classify(&before, &usual()).class, Class::Undetermined);
         // The pings of a dead path were dropped on the host.
         let dead = |drops| {
             class(move |m: &mut Minute| {
@@ -1617,7 +1624,9 @@ mod tests {
         assert_eq!(with(20), Class::Undetermined);
         // 1.67 % more, and still chance.
         assert_eq!(with(25), Class::Undetermined);
-        assert_eq!(with(30), Class::Network);
+        // Three standard errors are 107.4 lost pings of the 1 200.
+        assert_eq!(with(26), Class::Undetermined);
+        assert_eq!(with(27), Class::Network);
     }
 
     /// Host signals that something else contradicts.

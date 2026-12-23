@@ -860,6 +860,7 @@ mod tests {
         .concat();
         let minute = &minutes(&lines)[&0];
         assert_eq!((minute.out_of_order, minute.segments), (2, 130));
+        assert_eq!(minute.segments_peak, 100, "not the last tick's");
 
         // The same with counters that did not get lower: the journal says
         // that it is another connection.

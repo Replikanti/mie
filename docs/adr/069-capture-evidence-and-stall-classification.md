@@ -295,21 +295,39 @@ it, and the real report classified it. One run each, on the author's
 machine: it needs unprivileged user namespaces with `/dev/net/tun`, which
 CI does not promise, so it is not a test in the repository.
 
-| Fault | Out of order | Largest Recv-Q | Class |
-|---|---:|---:|---|
-| 3 % loss on the link | 15.40 % | 4 000 B | network, local uplink or operator |
-| Reader stopped 8 s | 0 % | 284 000 B | host |
-| Sender 2 s behind, steady | 0 % | 0 | exchange |
-| Sender held back 8 s | 0 % | 4 000 B | undetermined (without guard 7: exchange) |
-| Blackout of the depth connection alone, 8 s | 0.27 % | 4 000 B | undetermined (without guard 7: exchange, **wrong**) |
-| Blackout of both connections, pings answered, 8 s | 0.27 % | 0 | undetermined |
-| Blackout of the whole link, 8 s | 0.27 % | 0 | undetermined (12.9 % ping loss, below N2) |
-| A 1.5 s queue for the depth connection alone | 0.50 % | 8 328 B | undetermined |
+| Fault | Out of order | Largest Recv-Q | Expected | Class |
+|---|---:|---:|---|---|
+| 3 % loss on the link | 13.62 % | 6 940 B | network, local | undetermined: two usual minutes |
+| Reader stopped 8 s | 0 % | 300 000 B | host | **undetermined**: see below |
+| Sender 2 s behind, steady | 0 % | 8 000 B | exchange | exchange |
+| Sender held back 8 s | 0 % | 4 000 B | undetermined | undetermined |
+| Blackout of the depth connection alone, 8 s | 0.45 % | 40 252 B | undetermined | undetermined |
+| Blackout of both connections, pings answered, 8 s | 0.35 % | 4 000 B | undetermined | undetermined |
+| Blackout of the whole link, 8 s | 0.48 % | 4 000 B | undetermined | undetermined (12.5 % ping loss, below N2) |
+| A 1.5 s queue for the depth connection alone | 0.50 % | 4 000 B | undetermined | undetermined |
+| 3 % loss of packets over 1 000 bytes only | 13.57 % | 4 164 B | network, place not seen by the pings | the same |
+| One more second for everything towards the host | 0.33 % | 4 000 B | network, local | undetermined: two usual minutes |
 
-**These rows were measured on `f8498d8` and have not been repeated** since
-the review changed guards 3 to 6 and the places. The source is in the
-description of PR #240. The planning runs of #236 measured the same signals
-by hand and agree.
+Measured on `60f353e`, all ten side by side on a loaded host (load average 1
+to 30, and the group of processes the runs belonged to was at its CPU limit
+throughout). No case ended in a wrong class; three ended *undetermined*
+where a class was expected:
+
+- **Loss, and the queue for everything.** The script missed seconds under
+  the load. A minute before the fault had complete evidence for only 55 and
+  56 of its seconds, so two usual minutes were left where three are needed.
+  Repeated with six clean minutes ahead on the quiet host, one run each,
+  both are network, local uplink or operator (13.60 % out of order; a
+  near round trip one second longer).
+- **The stopped reader.** A tick takes its time first and reads the socket
+  some milliseconds later. A reader that goes on in between empties its
+  socket, and the tick shows a long silence with nothing unread (guard 4).
+  The reader of this check goes on at the very moment of a tick, 19 to 103
+  ms after its time, so it hit in all four minutes. On `f8498d8`, before
+  that guard, the case was host.
+
+The source is in the description of PR #240. The planning runs of #236
+measured the same signals by hand and agree.
 
 October itself has no evidence files. A synthetic episode stands in for it
 in the tests (`an_october_stall_is_the_network`): 1, 2, 4 and 6 % of loss,
@@ -367,6 +385,8 @@ them is a reason to loosen the rule.
   counters, and a stall by such drops alone: they are no host signal.
 - A cause that changes within an episode, or misses two stalled minutes in
   a row.
+- A reader that stood still and goes on between the time of a tick and the
+  reading of its socket (D7): one such tick is enough.
 - Pings lost for a reason of their own beside a host stall.
 - A host that dropped packets on the way in: the pings suffer too.
 - A host that was suspended and lost its uplink for it.
