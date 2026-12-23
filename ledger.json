@@ -2720,16 +2720,16 @@
    "title": "ci: check markdown sizes, the CLAUDE.md pointer and relative links; split the changelog (part 1 of #242)",
    "epic": 242,
    "order": 106,
-   "state": "ready",
-   "owner": null,
-   "user": null,
-   "machine": null,
-   "session": null,
+   "state": "claimed",
+   "owner": "9d7c20cf",
+   "user": "ylohnitram",
+   "machine": "df82df",
+   "session": true,
    "dispatched": null,
    "parked": null,
    "pr": null,
-   "note": "added by sync — run reorder",
-   "updated_at": "2026-12-23T14:30:08+00:00",
+   "note": "",
+   "updated_at": "2026-12-23T14:30:15+00:00",
    "priority": "P3",
    "size": "medium",
    "deps": [],
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T01:41:17+00:00",
-   "issue": 229,
-   "from": null,
-   "to": "ready",
-   "by": "sync",
-   "note": "added"
-  },
   {
    "at": "2026-11-16T01:41:17+00:00",
    "issue": 229,
@@ -3140,6 +3132,14 @@
    "to": "blocked",
    "by": "sync",
    "note": null
+  },
+  {
+   "at": "2026-12-23T14:30:15+00:00",
+   "issue": 243,
+   "from": "ready",
+   "to": "claimed",
+   "by": "9d7c20cf",
+   "note": ""
   }
  ],
  "open": [
@@ -3170,7 +3170,7 @@
   243,
   244
  ],
- "updated_at": "2026-12-23T14:30:08+00:00",
+ "updated_at": "2026-12-23T14:30:15+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3193,5 +3193,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-23T14:29:58+00:00"
+ "synced_at": "2026-12-23T14:30:12+00:00"
 }
