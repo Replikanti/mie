@@ -2669,16 +2669,16 @@
    "title": "docs: split the 19 markdown files over 32,768 bytes so an agent loads each file whole, and check the limit in CI",
    "epic": null,
    "order": 104,
-   "state": "plan-review",
-   "owner": "9d7c20cf",
-   "user": "ylohnitram",
-   "machine": "df82df",
-   "session": true,
-   "dispatched": true,
+   "state": "ready",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
    "parked": null,
    "pr": null,
-   "note": "",
-   "updated_at": "2026-12-23T13:52:11+00:00",
+   "note": "tracker: work is in #243, then #244",
+   "updated_at": "2026-12-23T14:29:53+00:00",
    "priority": "P3",
    "size": "large",
    "deps": [],
@@ -2688,14 +2688,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T22:37:56+00:00",
-   "issue": 219,
-   "from": "pr-review",
-   "to": "done",
-   "by": "956478e4",
-   "note": null
-  },
   {
    "at": "2026-11-15T23:23:38+00:00",
    "issue": 224,
@@ -3087,6 +3079,14 @@
    "to": "plan-review",
    "by": "9d7c20cf",
    "note": null
+  },
+  {
+   "at": "2026-12-23T14:29:53+00:00",
+   "issue": 242,
+   "from": "plan-review",
+   "to": "ready",
+   "by": "9d7c20cf",
+   "note": "tracker: work is in #243, then #244"
   }
  ],
  "open": [
@@ -3115,7 +3115,7 @@
   236,
   242
  ],
- "updated_at": "2026-12-23T13:52:11+00:00",
+ "updated_at": "2026-12-23T14:29:53+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
