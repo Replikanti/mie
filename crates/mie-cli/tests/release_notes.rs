@@ -74,6 +74,35 @@ fn the_list_of_older_releases_is_not_part_of_the_notes() {
 }
 
 #[test]
+fn a_heading_in_a_fence_does_not_end_the_section() {
+    let body = "\
+- One:
+
+```md
+## [1.2.3]
+``` not closing
+## Two
+  ```
+
+~~~~
+```
+~~~
+## Three
+~~~~
+
+``` a ``` is a code span.
+- Four.
+";
+    let after = "\n## Older releases\n\n- Old.\n";
+    let before = "## [Unreleased]\n\n```\n## [1.2.3]\n```\n\n";
+    let text = format!("{before}## [1.2.3] - 2026-01-01\n\n{body}{after}");
+    assert_eq!(printed(&text), body);
+    // A line at the margin ends a list item, and the fence in it.
+    let text = format!("## [1.2.3]\n\n- One:\n\n  ```\n  code\n{after}");
+    assert_eq!(printed(&text), "- One:\n\n  ```\n  code\n");
+}
+
+#[test]
 fn a_missing_or_blank_section_fails() {
     for text in [
         "## [1.2.4]\n\n- Other.\n",

@@ -24,8 +24,8 @@ patch. The single source of truth is `[workspace.package] version` in
      `cargo check --workspace`.
    - In `CHANGELOG.md` rename `## [Unreleased]` to
      `## [X.Y.Z] - YYYY-MM-DD` and add a fresh empty `## [Unreleased]` above
-     it. Headings are Keep a Changelog: `Added`, `Changed`, `Fixed`,
-     `Removed`.
+     it, without a table of parts. Headings are Keep a Changelog: `Added`,
+     `Changed`, `Fixed`, `Removed`.
    - When the section has parts (a table of links into
      `docs/changelog/unreleased/`), rename their directory with
      `git mv docs/changelog/unreleased docs/changelog/X.Y.Z` and change the
@@ -59,8 +59,10 @@ headings into the next `docs/changelog/unreleased/NN-<topic>.md`:
   `# [Changelog](../../../CHANGELOG.md), part N: <holds>`, where `<holds>`
   names the moved headings and, when a heading runs over several parts, its
   first and last entry here.
-- The table under `## [Unreleased]` gets the row
-  `| [N](docs/changelog/unreleased/NN-<topic>.md) | <holds> |`.
+- The table of parts directly under `## [Unreleased]` gets the row
+  `| [N](docs/changelog/unreleased/NN-<topic>.md) | <holds> |`. After a
+  release there is no table yet: create it, with the head lines
+  `| Part | Holds |` and `|---|---|`, and start again at part 1.
 - Links in the moved text are now relative to the new directory.
 - The PR shows the two commands under "Review gate for a split" in
   [`docs/adr/README.md`](adr/README.md), with `f=CHANGELOG.md` and

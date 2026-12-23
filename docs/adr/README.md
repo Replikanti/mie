@@ -75,7 +75,7 @@ How to split a document (`CHANGELOG.md` has its own recipe in
 - **Links**: a relative link in moved text gets one more `../`, and a link to
   an anchor in a moved section names the part.
 - **Room**: part one keeps at least 1,024 bytes free. The longest status
-  clause added to an accepted ADR so far (ADR-062's for ADR-067) has 763
+  clause added to an accepted ADR so far (ADR-062's for ADR-067) has 548
   bytes; with less room the next superseding ADR would force a new cut.
 
 ### Review gate for a split

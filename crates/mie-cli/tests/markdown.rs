@@ -120,9 +120,9 @@ fn check(root: &Path, file: &str, bytes: &[u8], over_limit: &[&str], found: &mut
     let Ok(text) = std::str::from_utf8(bytes) else {
         return found.push(format!("{file}: not UTF-8"));
     };
-    let (blocks, unclosed) = blocks(text);
-    if let Some(line) = unclosed {
-        found.push(format!("{file}:{line}: a code fence that is never closed"));
+    let (blocks, unclear) = blocks(text);
+    for (line, problem) in unclear {
+        found.push(format!("{file}:{line}: {problem}"));
     }
     for block in blocks {
         for (at, link) in inline(&block.text).links {
@@ -233,66 +233,119 @@ struct Block {
 struct Fence {
     mark: char,
     length: usize,
-    indent: usize,
-    quoted: bool,
+    /// How many quotes it is in, and the column its list item's text starts
+    /// at (0 outside a list). It ends where one of them ends.
+    quotes: usize,
+    column: usize,
     line: usize,
 }
 
-/// The blocks of `text` outside fenced code, and the line of a fence that is
-/// never closed.
-fn blocks(text: &str) -> (Vec<Block>, Option<usize>) {
+const UNCLOSED: &str = "a code fence that is never closed";
+const UNCLEAR: &str = "a code fence at this place is not supported; \
+     indent it no more than 3 spaces beyond the text it belongs to";
+
+/// The blocks of `text` outside fenced code, and the lines of the fences this
+/// check cannot follow, with the reason. Such a line opens no fence, so the
+/// lines after it are still checked.
+fn blocks(text: &str) -> (Vec<Block>, Vec<(usize, &'static str)>) {
     let mut blocks: Vec<Block> = Vec::new();
+    let mut unclear = Vec::new();
     // Whether the next line of text belongs to the last block.
     let mut open = false;
     let mut fence: Option<Fence> = None;
+    // The list items around a line: how many quotes each is in, and the
+    // column its text starts at.
+    let mut items: Vec<(usize, usize)> = Vec::new();
     for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let number = index + 1;
         if let Some(opened) = &fence {
-            let quoted = line.trim_start().strip_prefix('>');
-            if !opened.quoted || quoted.is_some() {
-                let line = quoted.filter(|_| opened.quoted).unwrap_or(line);
-                let body = line.trim_start();
+            let (quotes, inner) = strip_quotes(line, opened.quotes);
+            let body = inner.trim_matches(BLANK);
+            let indent = column(inner, body);
+            if quotes == opened.quotes && (body.is_empty() || indent >= opened.column) {
                 let length = run(body, opened.mark);
-                let closes = length >= opened.length
-                    && body[length..].trim().is_empty()
-                    && line.len() - body.len() <= opened.indent + 3;
-                if closes {
+                if length >= opened.length
+                    && body[length..].is_empty()
+                    && indent <= opened.column + 3
+                {
                     fence = None;
                 }
                 continue;
             }
-            // The quote ended, and its fence with it.
             fence = None;
         }
-        let (body, marker, quoted) = strip_markers(line);
-        let indent = line.len() - line.trim_start().len();
-        let mark = if body.starts_with('~') { '~' } else { '`' };
-        let length = run(body, mark);
-        if length >= 3 && (mark == '~' || !body[length..].contains('`')) {
+        let (quotes, inner) = strip_quotes(line, usize::MAX);
+        let mut body = inner.trim_matches(BLANK);
+        if body.is_empty() {
             open = false;
+            continue;
+        }
+        let indent = column(inner, body);
+        let around: Vec<(usize, usize)> = items
+            .iter()
+            .copied()
+            .filter(|&(level, start)| level < quotes || level == quotes && indent >= start)
+            .collect();
+        let mut start = match around.last() {
+            Some(&(level, start)) if level == quotes => start,
+            _ => 0,
+        };
+        let mut at = indent;
+        let mut markers = Vec::new();
+        while at <= start + 3
+            && let Some(length) = list_marker(body)
+        {
+            let rest = body[length..].trim_start_matches(BLANK);
+            let next = column(inner, rest);
+            // Text 5 or more columns after the marker is indented code.
+            let text = at + length + 1;
+            start = if rest.is_empty() || next > text + 3 {
+                text
+            } else {
+                next
+            };
+            markers.push((quotes, start));
+            (at, body) = (next, rest);
+        }
+        let marker = !markers.is_empty();
+        let title = heading(body);
+        let opens = fence_mark(body);
+        // A plain line may continue the paragraph of an item it stands
+        // left of.
+        if !open || marker || title.is_some() || opens.is_some() {
+            items = around;
+            items.extend(markers);
+        }
+        if let Some((mark, length)) = opens {
+            open = false;
+            if at > start + 3 {
+                unclear.push((number, UNCLEAR));
+                continue;
+            }
             fence = Some(Fence {
                 mark,
                 length,
-                indent: line.len() - body.len(),
-                quoted,
+                quotes,
+                column: start,
                 line: number,
             });
-        } else if let Some(title) = heading(body) {
+        } else if marker && fence_mark(strip_quotes(body, usize::MAX).1.trim_start()).is_some() {
+            open = false;
+            unclear.push((number, UNCLEAR));
+        } else if let Some(title) = title {
             open = false;
             blocks.push(Block {
                 line: number,
                 text: title.to_owned(),
-                heading: indent <= 3 && !marker && !quoted,
+                heading: indent <= 3 && !marker && quotes == 0,
             });
-        } else if body.is_empty() {
-            open = false;
         } else if open && !marker && !body.starts_with('|') {
             if let Some(block) = blocks.last_mut() {
                 block.text.push('\n');
                 block.text.push_str(body);
             }
         } else {
-            open = true;
+            open = !body.is_empty();
             blocks.push(Block {
                 line: number,
                 text: body.to_owned(),
@@ -300,33 +353,57 @@ fn blocks(text: &str) -> (Vec<Block>, Option<usize>) {
             });
         }
     }
-    let unclosed = fence.filter(|fence| !fence.quoted).map(|fence| fence.line);
-    (blocks, unclosed)
+    // At the end of the file a quote or a list item ends too.
+    if let Some(fence) = fence.filter(|fence| fence.quotes == 0 && fence.column == 0) {
+        unclear.push((fence.line, UNCLOSED));
+    }
+    (blocks, unclear)
 }
 
-/// `line` without indentation, quote and list markers; whether it had a list
-/// marker, and whether a quote marker.
-fn strip_markers(line: &str) -> (&str, bool, bool) {
-    let (mut body, mut list, mut quoted) = (line.trim(), false, false);
-    loop {
-        let digits = body.len() - body.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let marker = match body[digits..].chars().next() {
-            Some('>') if digits == 0 => {
-                quoted = true;
-                body = body[1..].trim_start();
-                continue;
-            }
-            Some('-' | '*' | '+') if digits == 0 => 1,
-            Some('.' | ')') if digits > 0 => digits + 1,
-            _ => return (body, list, quoted),
-        };
-        let rest = &body[marker..];
-        if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
-            return (body, list, quoted);
-        }
-        list = true;
-        body = rest.trim_start();
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// The column at which `body`, the end of `line` but for trailing blanks,
+/// starts.
+fn column(line: &str, body: &str) -> usize {
+    let start = line
+        .trim_end_matches(BLANK)
+        .len()
+        .saturating_sub(body.len());
+    line[..start].chars().fold(0, |column, c| match c {
+        '\t' => (column / 4 + 1) * 4,
+        _ => column + 1,
+    })
+}
+
+/// Strips up to `most` quote markers, and says how many there were.
+fn strip_quotes(line: &str, most: usize) -> (usize, &str) {
+    let (mut quotes, mut line) = (0, line);
+    while quotes < most
+        && let Some(rest) = line.trim_start_matches(BLANK).strip_prefix('>')
+    {
+        quotes += 1;
+        line = rest.strip_prefix(' ').unwrap_or(rest);
     }
+    (quotes, line)
+}
+
+/// The length of the list marker `body` starts with.
+fn list_marker(body: &str) -> Option<usize> {
+    let digits = run_of(body, |c| c.is_ascii_digit());
+    let length = match body[digits..].chars().next()? {
+        '-' | '*' | '+' if digits == 0 => 1,
+        '.' | ')' if digits > 0 => digits + 1,
+        _ => return None,
+    };
+    let rest = &body[length..];
+    (rest.is_empty() || rest.starts_with(BLANK)).then_some(length)
+}
+
+/// The mark and the length of the code fence `body` opens.
+fn fence_mark(body: &str) -> Option<(char, usize)> {
+    let mark = body.chars().next().filter(|c| "`~".contains(*c))?;
+    let length = run(body, mark);
+    (length >= 3 && (mark == '~' || !body[length..].contains('`'))).then_some((mark, length))
 }
 
 /// The text of a `#` heading.
@@ -343,7 +420,11 @@ fn heading(body: &str) -> Option<&str> {
 
 /// How often `text` starts with `mark`, an ASCII character.
 fn run(text: &str, mark: char) -> usize {
-    text.len() - text.trim_start_matches(mark).len()
+    run_of(text, |c| c == mark)
+}
+
+fn run_of(text: &str, is: impl Fn(char) -> bool) -> usize {
+    text.len() - text.trim_start_matches(is).len()
 }
 
 /// What a block shows, and its links.
@@ -379,9 +460,9 @@ fn inline(text: &str) -> Inline {
                 }
             }
             '<' => {
-                let tag = rest.split([' ', '\t', '\n', '/', '>']).next().unwrap_or("");
                 let url = rest.split(['>', ' ', '\n']).next().unwrap_or("");
-                if ["a", "img"].contains(&tag.to_ascii_lowercase().as_str()) {
+                let first = start == 0 || text[..start].ends_with('\n');
+                if is_html(rest, first) {
                     let shown = rest.split('>').next().unwrap_or(rest);
                     inline.links.push((start, Err(format!("<{shown}>"))));
                 } else if has_scheme(url) && rest[url.len()..].starts_with('>') {
@@ -411,6 +492,18 @@ fn inline(text: &str) -> Inline {
         }
     }
     inline
+}
+
+/// Whether `rest`, the text after a `<`, makes it raw HTML that may hold a
+/// link or a line that only looks like a fence: a comment, `<a>`, `<img>`,
+/// and any other tag when it is the `first` on its line.
+fn is_html(rest: &str, first: bool) -> bool {
+    let name = rest.strip_prefix('/').unwrap_or(rest);
+    let length = run_of(name, |c| c.is_ascii_alphanumeric() || c == '-');
+    rest.starts_with(['!', '?'])
+        || (first || ["a", "img"].contains(&name[..length].to_ascii_lowercase().as_str()))
+            && name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name[length..].starts_with([' ', '\t', '\n', '/', '>'])
 }
 
 /// Where the run of exactly `length` backticks that ends a code span starts.
@@ -651,8 +744,8 @@ fn a_relative_link_must_resolve_inside_the_repository() {
         ("[x](b c.md)", 1, "not supported"),
         ("[x]()", 1, "not supported"),
         ("[x](b.md", 1, "not supported"),
-        ("<a href=\"b.md\">b</a>", 1, "not supported"),
-        ("## B <A id=\"b\"></a>", 1, "not supported"),
+        ("<a href=\"b.md\">b", 1, "not supported"),
+        ("## B <A id=\"b\">", 1, "not supported"),
         ("<img src=\"b.png\">", 1, "not supported"),
     ] {
         assert_findings(
@@ -782,6 +875,86 @@ fn code_is_not_read_as_links_or_headings() {
     assert_findings(
         &findings_on("md-code", "text\n```\n[x](gone.md)\n"),
         &[&["a.md:2: ", "never closed"]],
+    );
+}
+
+#[test]
+fn a_fence_belongs_to_its_list_item_or_quote() {
+    for code in [
+        "1. a\n\n    ```\n    [x](gone.md)\n    ```",
+        "- a\n  - b\n\n    ```sh\n    [x](gone.md)\n\n    ```\n  - c",
+        "- a\nlazy\n\n  ```\n  [x](gone.md)\n  ```",
+        "  - a\n\n      ```\n      [x](gone.md)\n      ```",
+        "10. ```\n    [x](gone.md)\n    ```",
+        "- - ```\n    [x](gone.md)\n    ```",
+        "- a\n\n\t```\n\t[x](gone.md)\n\t```",
+        "- a\n\n  > ```\n  > [x](gone.md)\n  > ```",
+        "> - a\n>\n>   ```\n>   [x](gone.md)\n>   ```",
+        "> > ```\n>> [x](gone.md)\n> > ```",
+        // The item ends, and its fence with it.
+        "- ```\n  [x](gone.md)",
+    ] {
+        assert_findings(&findings_on("md-item", &format!("{code}\n")), &[]);
+        let after = format!("{code}\n\n[x](gone.md)\n");
+        let line = after.lines().count();
+        assert_findings(
+            &findings_on("md-item", &after),
+            &[&[&format!("a.md:{line}: "), "gone.md"]],
+        );
+    }
+    assert_findings(
+        &findings_on("md-item", ">> ```\n> [x](gone.md)\n>> ```\n"),
+        &[&["a.md:2: ", "gone.md"]],
+    );
+    // The second fence is not in the item any more.
+    assert_findings(
+        &findings_on("md-item", "- a\n\n  ```\n  code\n[x](gone.md)\n  ```\n"),
+        &[&["a.md:5: ", "gone.md"], &["a.md:6: ", "never closed"]],
+    );
+}
+
+#[test]
+fn a_fence_that_may_not_be_one_hides_nothing() {
+    for (start, fence) in [
+        ("text", "    ```"),
+        ("text", "\t```"),
+        ("text", "     ~~~"),
+        ("- a", "      ```"),
+        ("-      ```", "      ```"),
+        ("- > ```", "- > ```"),
+    ] {
+        let text = format!("{start}\n\n{fence}\n\n[x](gone.md)\n\n{fence}\n");
+        let found = findings_on("md-unclear", &text);
+        let has = |line: usize, problem: &str| {
+            found.iter().any(|finding| {
+                finding.starts_with(&format!("a.md:{line}: ")) && finding.contains(problem)
+            })
+        };
+        assert!(has(3, "not supported"), "{text:?}: {found:#?}");
+        assert!(has(5, "gone.md"), "{text:?}: {found:#?}");
+        assert!(has(7, "not supported"), "{text:?}: {found:#?}");
+    }
+    // Raw HTML may hold a fence line that is none.
+    for text in [
+        "<!--\n```\n-->\n\n[x](gone.md)\n\n<!--\n```\n-->",
+        "<pre>\n```\n</pre>\n\n[x](gone.md)\n\n```",
+        "<!-- a note",
+        "</details>",
+    ] {
+        let found = findings_on("md-html", text);
+        assert!(
+            found.iter().any(
+                |finding| finding.starts_with("a.md:1: <") && finding.contains("not supported")
+            ),
+            "{text:?}: {found:#?}"
+        );
+    }
+    assert_findings(
+        &findings_on(
+            "md-html",
+            "a < b, 1 <2, a <= b, klines/<interval>, <at_ms>, `<b>`, \\<b>, <b@c.de>",
+        ),
+        &[],
     );
 }
 
