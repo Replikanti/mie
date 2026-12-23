@@ -2694,7 +2694,7 @@
    "title": "docs: split 17 ADRs and the #28 report into parts under 32,768 bytes (part 2 of #242)",
    "epic": 242,
    "order": 105,
-   "state": "claimed",
+   "state": "implementing",
    "owner": "fba38d29",
    "user": "ylohnitram",
    "machine": "df82df",
@@ -2703,7 +2703,7 @@
    "parked": null,
    "pr": null,
    "note": "",
-   "updated_at": "2026-12-23T22:37:13+00:00",
+   "updated_at": "2026-12-23T22:38:39+00:00",
    "priority": "P3",
    "size": "small",
    "deps": [
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T12:46:51+00:00",
-   "issue": 224,
-   "from": "claimed",
-   "to": "implementing",
-   "by": "03276272",
-   "note": "PR 1 of 3 (line format + ADR-066 proposed); STOP 1 approved 2026-11-16 02:38"
-  },
   {
    "at": "2026-11-16T13:26:22+00:00",
    "issue": 224,
@@ -3140,6 +3132,14 @@
    "to": "claimed",
    "by": "fba38d29",
    "note": "dispatched"
+  },
+  {
+   "at": "2026-12-23T22:38:39+00:00",
+   "issue": 244,
+   "from": "claimed",
+   "to": "implementing",
+   "by": "fba38d29",
+   "note": null
   }
  ],
  "open": [
@@ -3169,7 +3169,7 @@
   242,
   244
  ],
- "updated_at": "2026-12-23T22:37:39+00:00",
+ "updated_at": "2026-12-23T22:38:39+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
