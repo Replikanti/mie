@@ -2663,25 +2663,31 @@
     "data-plane"
    ],
    "manual": false
+  },
+  {
+   "issue": 242,
+   "title": "docs: split the 19 markdown files over 32,768 bytes so an agent loads each file whole, and check the limit in CI",
+   "epic": null,
+   "order": 104,
+   "state": "claimed",
+   "owner": "9d7c20cf",
+   "user": "ylohnitram",
+   "machine": "df82df",
+   "session": true,
+   "dispatched": true,
+   "parked": null,
+   "pr": null,
+   "note": "",
+   "updated_at": "2026-12-23T11:17:44+00:00",
+   "priority": "P3",
+   "size": "large",
+   "deps": [],
+   "xdeps": [],
+   "areas": [],
+   "manual": false
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T18:03:04+00:00",
-   "issue": 227,
-   "from": null,
-   "to": "ready",
-   "by": "sync",
-   "note": "added"
-  },
-  {
-   "at": "2026-11-15T18:03:04+00:00",
-   "issue": 219,
-   "from": "stopped",
-   "to": "claimed",
-   "by": "956478e4",
-   "note": ""
-  },
   {
    "at": "2026-11-15T18:30:33+00:00",
    "issue": 219,
@@ -3065,6 +3071,22 @@
    "to": "pr-review",
    "by": "5e9a004f",
    "note": null
+  },
+  {
+   "at": "2026-12-23T11:17:44+00:00",
+   "issue": 242,
+   "from": null,
+   "to": "ready",
+   "by": "sync",
+   "note": "added"
+  },
+  {
+   "at": "2026-12-23T11:17:44+00:00",
+   "issue": 242,
+   "from": "ready",
+   "to": "claimed",
+   "by": "9d7c20cf",
+   "note": "dispatched"
   }
  ],
  "open": [
@@ -3090,9 +3112,10 @@
   106,
   161,
   171,
-  236
+  236,
+  242
  ],
- "updated_at": "2026-12-22T18:14:51+00:00",
+ "updated_at": "2026-12-23T11:17:44+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3103,7 +3126,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1797947029,
+  "at": 1798024664,
   "private": false
  },
  "profiles": {
