@@ -132,7 +132,7 @@ fn check(root: &Path, file: &str, bytes: &[u8], over_limit: &[&str], found: &mut
                     Some(problem) => (target, problem),
                     None => continue,
                 },
-                Err(text) => (text, "this form of a link is not supported"),
+                Err(unsupported) => unsupported,
             };
             found.push(format!("{file}:{line}: {target}: {problem}"));
         }
@@ -240,6 +240,9 @@ struct Fence {
     line: usize,
 }
 
+const LINK_FORM: &str = "this form of a link is not supported";
+const HTML: &str = "raw HTML is not supported; write it in Markdown, \
+     put an example in backticks, and close a comment on its own line";
 const UNCLOSED: &str = "a code fence that is never closed";
 const UNCLEAR: &str = "a code fence at this place is not supported; \
      indent it no more than 3 spaces beyond the text it belongs to";
@@ -312,7 +315,9 @@ fn blocks(text: &str) -> (Vec<Block>, Vec<(usize, &'static str)>) {
         let opens = fence_mark(body);
         // A plain line may continue the paragraph of an item it stands
         // left of.
-        if !open || marker || title.is_some() || opens.is_some() {
+        // As GitHub reads it, a comment that starts a line is no paragraph.
+        let comment = comment(body).is_some();
+        if !open || marker || title.is_some() || opens.is_some() || comment {
             items = around;
             items.extend(markers);
         }
@@ -339,13 +344,13 @@ fn blocks(text: &str) -> (Vec<Block>, Vec<(usize, &'static str)>) {
                 text: title.to_owned(),
                 heading: indent <= 3 && !marker && quotes == 0,
             });
-        } else if open && !marker && !body.starts_with('|') {
+        } else if open && !marker && !body.starts_with('|') && !comment {
             if let Some(block) = blocks.last_mut() {
                 block.text.push('\n');
                 block.text.push_str(body);
             }
         } else {
-            open = !body.is_empty();
+            open = !body.is_empty() && !comment;
             blocks.push(Block {
                 line: number,
                 text: body.to_owned(),
@@ -427,14 +432,17 @@ fn run_of(text: &str, is: impl Fn(char) -> bool) -> usize {
     text.len() - text.trim_start_matches(is).len()
 }
 
+/// The target of a link; for a form this check does not support, the text
+/// there and the reason.
+type Target = Result<String, (String, &'static str)>;
+
 /// What a block shows, and its links.
 #[derive(Default)]
 struct Inline {
     /// The text without code marks, link targets and images.
     rendered: String,
-    /// Where each link target starts, and the target; for a form this check
-    /// does not support, the text there.
-    links: Vec<(usize, Result<String, String>)>,
+    /// Where each link target starts, and the target.
+    links: Vec<(usize, Target)>,
 }
 
 fn inline(text: &str) -> Inline {
@@ -462,9 +470,12 @@ fn inline(text: &str) -> Inline {
             '<' => {
                 let url = rest.split(['>', ' ', '\n']).next().unwrap_or("");
                 let first = start == 0 || text[..start].ends_with('\n');
-                if is_html(rest, first) {
-                    let shown = rest.split('>').next().unwrap_or(rest);
-                    inline.links.push((start, Err(format!("<{shown}>"))));
+                if let Some(length) = comment(&text[start..]) {
+                    at = start + length;
+                } else if is_html(rest, first) {
+                    let shown = text[start..].split_inclusive(['>', '\n']).next();
+                    let shown = shown.unwrap_or("<").trim_end().to_owned();
+                    inline.links.push((start, Err((shown, HTML))));
                 } else if has_scheme(url) && rest[url.len()..].starts_with('>') {
                     inline.rendered.push_str(url);
                     at += url.len() + 1;
@@ -494,9 +505,21 @@ fn inline(text: &str) -> Inline {
     inline
 }
 
+/// The length of the HTML comment `text` starts with, when it ends on the
+/// same line. GitHub shows nothing of it.
+fn comment(text: &str) -> Option<usize> {
+    let line = text.lines().next()?;
+    // `<!-->` and `<!--->` are comments too.
+    let end = line
+        .strip_prefix("<!")
+        .filter(|rest| rest.starts_with("--"))?;
+    Some(2 + end.find("-->")? + 3)
+}
+
 /// Whether `rest`, the text after a `<`, makes it raw HTML that may hold a
-/// link or a line that only looks like a fence: a comment, `<a>`, `<img>`,
-/// and any other tag when it is the `first` on its line.
+/// link or a line that only looks like a fence: a comment over several
+/// lines, `<a>`, `<img>`, and any other tag when it is the `first` on its
+/// line.
 fn is_html(rest: &str, first: bool) -> bool {
     let name = rest.strip_prefix('/').unwrap_or(rest);
     let length = run_of(name, |c| c.is_ascii_alphanumeric() || c == '-');
@@ -522,7 +545,7 @@ fn closing(text: &str, length: usize) -> Option<usize> {
 
 /// The target of an inline link whose text after `](` is `text`, and the
 /// length up to its closing parenthesis.
-fn destination(text: &str) -> (usize, Result<String, String>) {
+fn destination(text: &str) -> (usize, Target) {
     let body = text.trim_start();
     let mut depth = 0;
     let end = body.find(|c: char| {
@@ -546,14 +569,14 @@ fn destination(text: &str) -> (usize, Result<String, String>) {
         }
         _ => {
             let shown = body.split([')', '\n']).next().unwrap_or(body);
-            (0, Err(format!("({shown})")))
+            (0, Err((format!("({shown})"), LINK_FORM)))
         }
     }
 }
 
 /// Adds the targets of the reference definitions `[label]: target` that
 /// `text` starts with, and returns where they end.
-fn definitions(text: &str, links: &mut Vec<(usize, Result<String, String>)>) -> usize {
+fn definitions(text: &str, links: &mut Vec<(usize, Target)>) -> usize {
     let mut at = 0;
     loop {
         let Some((label, rest)) = text[at..]
@@ -577,7 +600,14 @@ fn definitions(text: &str, links: &mut Vec<(usize, Result<String, String>)>) -> 
         let start = text.len() - rest.len();
         let supported = !target.starts_with('<');
         let target = target.to_owned();
-        links.push((start, if supported { Ok(target) } else { Err(target) }));
+        links.push((
+            start,
+            if supported {
+                Ok(target)
+            } else {
+                Err((target, LINK_FORM))
+            },
+        ));
         at = text[start..]
             .find('\n')
             .map_or(text.len(), |end| start + end + 1);
@@ -744,9 +774,9 @@ fn a_relative_link_must_resolve_inside_the_repository() {
         ("[x](b c.md)", 1, "not supported"),
         ("[x]()", 1, "not supported"),
         ("[x](b.md", 1, "not supported"),
-        ("<a href=\"b.md\">b", 1, "not supported"),
-        ("## B <A id=\"b\">", 1, "not supported"),
-        ("<img src=\"b.png\">", 1, "not supported"),
+        ("<a href=\"b.md\">b", 1, "raw HTML"),
+        ("## B <A id=\"b\">", 1, "raw HTML"),
+        ("<img src=\"b.png\">", 1, "raw HTML"),
     ] {
         assert_findings(
             &findings_on("md-link", text),
@@ -939,13 +969,17 @@ fn a_fence_that_may_not_be_one_hides_nothing() {
         "<!--\n```\n-->\n\n[x](gone.md)\n\n<!--\n```\n-->",
         "<pre>\n```\n</pre>\n\n[x](gone.md)\n\n```",
         "<!-- a note",
+        "<!-- a note\n-->",
         "</details>",
+        "<details>",
+        "<br> b",
+        "<kbd>b</kbd>",
     ] {
         let found = findings_on("md-html", text);
         assert!(
-            found.iter().any(
-                |finding| finding.starts_with("a.md:1: <") && finding.contains("not supported")
-            ),
+            found
+                .iter()
+                .any(|finding| finding.starts_with("a.md:1: <") && finding.contains("raw HTML")),
             "{text:?}: {found:#?}"
         );
     }
@@ -956,6 +990,31 @@ fn a_fence_that_may_not_be_one_hides_nothing() {
         ),
         &[],
     );
+}
+
+#[test]
+fn a_comment_on_one_line_passes_and_hides_nothing() {
+    for text in [
+        "<!-- a note -->",
+        "a <!-- [x](gone.md) --> [b](b.md)",
+        "<!----> <!--> <!---> [b](b.md)",
+    ] {
+        assert_findings(&findings_on("md-comment", text), &[]);
+    }
+    for (text, line) in [
+        ("<!-- a --> [x](gone.md)", 1),
+        ("[x](gone.md) <!-- a -->", 1),
+        ("[x <!-- ] --> y](gone.md)", 1),
+        ("a <!-- ` --> [x](gone.md) `", 1),
+        ("<!-- a --> ` b\n[x](gone.md) `", 2),
+        ("a\n<!-- b --> ` c\n[x](gone.md) `", 3),
+        ("<!-- a -->\n```\ncode\n```\n[x](gone.md)", 5),
+    ] {
+        assert_findings(
+            &findings_on("md-comment", text),
+            &[&[&format!("a.md:{line}: "), "gone.md"]],
+        );
+    }
 }
 
 #[cfg(unix)]

@@ -121,6 +121,36 @@ fn unread_socket() -> (TcpStream, TcpStream, u16) {
     (sender, receiver, port)
 }
 
+/// Whether the complete lines of `text` hold what the report needs: three
+/// ticks with the socket on `port`, two of them in a row less than 3 s apart
+/// (the report compares no others), and ten replies of each target.
+fn sampled_enough(text: &str, port: u16) -> bool {
+    let end = text.rfind('\n').map_or(0, |end| end + 1);
+    let lines: Vec<Vec<&str>> = text[..end]
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    let port = port.to_string();
+    // `sys` is the last line of a tick, and has its uptime.
+    let ticks: Vec<i64> = lines
+        .iter()
+        .filter(|sys| sys.len() > 2 && sys[1] == "sys")
+        .filter(|sys| {
+            let socket = [sys[0], "sock", &port];
+            lines.iter().any(|line| line.starts_with(&socket))
+        })
+        .filter_map(|sys| sys[2].parse().ok())
+        .collect();
+    let replies = |target| {
+        let of = |line: &&Vec<&str>| line.len() == 5 && line[1..3] == ["probe", target];
+        lines.iter().filter(of).count()
+    };
+    ticks.len() >= 3
+        && ticks.windows(2).any(|pair| pair[1] - pair[0] < 3_000)
+        && replies("near") >= 10
+        && replies("far") >= 10
+}
+
 #[test]
 fn script_samples_unread_socket() {
     let dir = TempDir::new("evidence-socket");
@@ -130,7 +160,21 @@ fn script_samples_unread_socket() {
     let mut child = command(std::process::id(), &out, "127.0.0.61", "127.0.0.62")
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_secs(5));
+    // Some 3 s; on a host short of CPU time a tick alone can take as long.
+    // The limit leaves time to stop the script before the report's `end`.
+    let end = start + 180_000;
+    let spawned = Instant::now();
+    loop {
+        let text = std::fs::read_to_string(&out).unwrap_or_default();
+        if sampled_enough(&text, port) {
+            break;
+        }
+        let runs = child.try_wait().unwrap().is_none();
+        assert!(runs, "the script ended early: {text}");
+        let waited = spawned.elapsed();
+        assert!(waited < Duration::from_secs(150), "too few samples: {text}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     // As a session script stops it: it ends itself, with its pings.
     let pid = child.id().to_string();
     assert!(Command::new("kill").arg(&pid).status().unwrap().success());
@@ -173,11 +217,11 @@ fn script_samples_unread_socket() {
             "source": "binance-um", "streams": ["depth"]}),
         json!({"type": "connected", "run_id": run, "at_ms": start - 1_000, "stream": "depth",
             "session_id": format!("{run}/depth/1"), "local_port": port}),
-        json!({"type": "run_end", "run_id": run, "at_ms": start + 60_000, "exit_code": 0}),
+        json!({"type": "run_end", "run_id": run, "at_ms": end, "exit_code": 0}),
     ];
     write_received(&config, &[(start + 100, record)], &journal);
     let mut report = Vec::new();
-    lag::run(&config, start - 1_000, start + 60_000, &[out], &mut report).unwrap();
+    lag::run(&config, start - 1_000, end, &[out], &mut report).unwrap();
     let report = String::from_utf8(report).unwrap();
     let row = |kind: &str| -> Vec<Vec<String>> {
         report
@@ -189,7 +233,7 @@ fn script_samples_unread_socket() {
     let coverage = &row("COVERAGE\t")[0];
     assert_eq!(coverage[..2], ["1", "0"], "files, skipped lines: {report}");
     // Complete seconds with the socket, the unread bytes, and both targets
-    // answering, over at most two minutes.
+    // answering, over all minutes.
     let minutes = row("EVIDENCE\t");
     let sum = |column: usize| -> u64 {
         let values = minutes.iter().map(|row| row[column].parse::<u64>());
