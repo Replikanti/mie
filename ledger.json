@@ -2669,7 +2669,7 @@
    "title": "docs: split the 19 markdown files over 32,768 bytes so an agent loads each file whole, and check the limit in CI",
    "epic": null,
    "order": 104,
-   "state": "ready",
+   "state": "blocked",
    "owner": null,
    "user": null,
    "machine": null,
@@ -2678,48 +2678,69 @@
    "parked": null,
    "pr": null,
    "note": "tracker: work is in #243, then #244",
-   "updated_at": "2026-12-23T14:29:53+00:00",
+   "updated_at": "2026-12-23T14:30:08+00:00",
    "priority": "P3",
    "size": "large",
-   "deps": [],
+   "deps": [
+    243,
+    244
+   ],
    "xdeps": [],
    "areas": [],
+   "manual": false
+  },
+  {
+   "issue": 244,
+   "title": "docs: split 17 ADRs and the #28 report into parts under 32,768 bytes (part 2 of #242)",
+   "epic": 242,
+   "order": 105,
+   "state": "blocked",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
+   "parked": null,
+   "pr": null,
+   "note": "added by sync — run reorder",
+   "updated_at": "2026-12-23T14:30:08+00:00",
+   "priority": "P3",
+   "size": "small",
+   "deps": [
+    243
+   ],
+   "xdeps": [],
+   "areas": [
+    "architecture"
+   ],
+   "manual": false
+  },
+  {
+   "issue": 243,
+   "title": "ci: check markdown sizes, the CLAUDE.md pointer and relative links; split the changelog (part 1 of #242)",
+   "epic": 242,
+   "order": 106,
+   "state": "ready",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
+   "parked": null,
+   "pr": null,
+   "note": "added by sync — run reorder",
+   "updated_at": "2026-12-23T14:30:08+00:00",
+   "priority": "P3",
+   "size": "medium",
+   "deps": [],
+   "xdeps": [],
+   "areas": [
+    "architecture"
+   ],
    "manual": false
   }
  ],
  "log": [
-  {
-   "at": "2026-11-15T23:23:38+00:00",
-   "issue": 224,
-   "from": "ready",
-   "to": "claimed",
-   "by": "2e0ba3b1",
-   "note": ""
-  },
-  {
-   "at": "2026-11-15T23:50:42+00:00",
-   "issue": 224,
-   "from": "claimed",
-   "to": "plan-review",
-   "by": "2e0ba3b1",
-   "note": null
-  },
-  {
-   "at": "2026-11-16T01:39:20+00:00",
-   "issue": 224,
-   "from": "plan-review",
-   "to": "ready",
-   "by": "2e0ba3b1",
-   "note": "plan approved at STOP 1 2026-11-16 (comment 6903444109, 3 PRs); waits on #225 (decision 1), then /next-task mie resumes #224 at implement"
-  },
-  {
-   "at": "2026-11-16T01:39:20+00:00",
-   "issue": 224,
-   "from": "ready",
-   "to": "blocked",
-   "by": "sync",
-   "note": null
-  },
   {
    "at": "2026-11-16T01:41:17+00:00",
    "issue": 229,
@@ -3087,6 +3108,38 @@
    "to": "ready",
    "by": "9d7c20cf",
    "note": "tracker: work is in #243, then #244"
+  },
+  {
+   "at": "2026-12-23T14:30:08+00:00",
+   "issue": 244,
+   "from": null,
+   "to": "ready",
+   "by": "sync",
+   "note": "added"
+  },
+  {
+   "at": "2026-12-23T14:30:08+00:00",
+   "issue": 243,
+   "from": null,
+   "to": "ready",
+   "by": "sync",
+   "note": "added"
+  },
+  {
+   "at": "2026-12-23T14:30:08+00:00",
+   "issue": 242,
+   "from": "ready",
+   "to": "blocked",
+   "by": "sync",
+   "note": null
+  },
+  {
+   "at": "2026-12-23T14:30:08+00:00",
+   "issue": 244,
+   "from": "ready",
+   "to": "blocked",
+   "by": "sync",
+   "note": null
   }
  ],
  "open": [
@@ -3113,9 +3166,11 @@
   161,
   171,
   236,
-  242
+  242,
+  243,
+  244
  ],
- "updated_at": "2026-12-23T14:29:53+00:00",
+ "updated_at": "2026-12-23T14:30:08+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3138,5 +3193,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-23T13:41:46+00:00"
+ "synced_at": "2026-12-23T14:29:58+00:00"
 }
