@@ -59,12 +59,27 @@
 //! `SESSION` row, each kind after a `#` header line that names its columns.
 //! It holds no path, so it can be posted.
 //!
+//! **Classes** (ADR-069). With the evidence files `tools/capture-evidence.sh`
+//! wrote beside the capture, every episode also gets a `CLASS` row: `host`,
+//! `network`, `exchange` or `undetermined`, with the reasons, after one
+//! `EVIDENCE` row per minute sampled and one `COVERAGE` row. The rows above
+//! do not depend on the evidence, and without it they are all there is.
+//!
 //! The journal is read as `capture-report` reads it (ADR-068, *Reader
 //! verdicts*): this is a report, not a recompute, so it is not gated on the
 //! line check, and a line that is not JSON is skipped. A lost `run_start`
 //! shows as records of an unknown run, which fail the report.
 
+mod classify;
+mod connections;
+mod evidence;
+mod judge;
+#[cfg(test)]
+mod october;
+
 use crate::config::IngestConfig;
+use connections::Connections;
+use judge::Arrivals;
 use mie_adapter_binance::BinanceStream;
 use mie_adapter_binance::normalize::push_time;
 use mie_adapter_parquet::ParquetRawStore;
@@ -76,6 +91,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::io::Write;
+use std::path::PathBuf;
 
 const MINUTE_MS: i64 = 60_000;
 
@@ -114,18 +130,20 @@ fn ws_streams() -> impl Iterator<Item = BinanceStream> {
 /// run of the window captured depth and has records, and every record a run.
 ///
 /// `config` names the store, the journal and the instrument; its stream list
-/// is not read.
+/// is not read. `evidence` are files of `tools/capture-evidence.sh`.
 ///
 /// # Errors
 ///
-/// A description of a failure to read the journal or the store, or to write
-/// the report.
+/// A description of a failure to read the journal, the store or an evidence
+/// file, or to write the report.
 pub fn run(
     config: &IngestConfig,
     from_ms: i64,
     to_ms: i64,
+    evidence: &[PathBuf],
     out: &mut dyn Write,
 ) -> Result<bool, String> {
+    let evidence = judge::read(evidence)?;
     let path = &config.paths.journal;
     let journal =
         std::fs::read(path).map_err(|e| format!("read journal {}: {e}", path.display()))?;
@@ -137,7 +155,8 @@ pub fn run(
 
     let mut series = Series::new();
     let store = crate::store::raw_store(&config.paths.raw_root, &config.paths.cold_roots)?;
-    let received = read_records(&store, config, from_ms, to_ms, &mut series)?;
+    let mut arrivals = Arrivals::default();
+    let received = read_records(&store, config, from_ms, to_ms, &mut series, &mut arrivals)?;
 
     let mut problems = Vec::new();
     for (run, records) in &received {
@@ -179,6 +198,13 @@ pub fn run(
         series
             .write(&runs.join(","), from_ms, to_ms, out)
             .map_err(io)?;
+        if !evidence.is_empty() {
+            let connections = Connections::read(&journal, &spans);
+            let window = (from_ms, to_ms);
+            judge::Judged::new(&series, &evidence, &connections, &arrivals, window)
+                .write(out)
+                .map_err(io)?;
+        }
     }
     for problem in &problems {
         writeln!(out, "FAIL: {problem}").map_err(io)?;
@@ -187,14 +213,16 @@ pub fn run(
     Ok(problems.is_empty())
 }
 
-/// Adds every record received in the window to `series`; returns the number
-/// of records per run (the `session_id` prefix).
+/// Adds every record received in the window to `series` and its receive time
+/// (ms) to `arrivals`; returns the number of records per run (the
+/// `session_id` prefix).
 fn read_records(
     store: &ParquetRawStore,
     config: &IngestConfig,
     from_ms: i64,
     to_ms: i64,
     series: &mut Series,
+    arrivals: &mut Arrivals,
 ) -> Result<BTreeMap<String, u64>, String> {
     let window = ReplayWindow {
         start: EventTime::from_millis(from_ms.saturating_sub(BEFORE_MS)),
@@ -228,6 +256,10 @@ fn read_records(
                     }
                 }
                 series.add(receive_ms, index, &record.payload);
+                arrivals.all.push(receive_ms);
+                if stream == BinanceStream::Depth {
+                    arrivals.depth.push(receive_ms);
+                }
             }
         }
     }

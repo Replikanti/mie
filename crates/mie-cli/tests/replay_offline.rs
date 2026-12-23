@@ -372,6 +372,59 @@ fn replay_is_identical_without_the_check() {
 // ---------------------------------------------------------------------------
 // Determinism over `mie ingest` runs.
 
+/// `connected` lines with a port, with null and from before the field (ADR-069):
+/// the same runs and the same replay output.
+#[test]
+fn connected_port_is_informational() {
+    let dir = TempDir::new("replay-port");
+    let config = config(dir.path());
+    let t1 = D0 + HOUR;
+    let first = ingest(
+        &config,
+        t1,
+        vec![vec![agg(100, t1 + 10), agg(103, t1 + 40)]],
+    );
+    let t2 = t1 + HOUR;
+    let second = ingest(&config, t2, vec![vec![agg(300, t2 + 5)]]);
+    assert_eq!((first.exit_code(), second.exit_code()), (0, 0));
+    let request = ReplayRequest {
+        source: ReplaySource::Live(config.clone()),
+        window: window(D0, D0 + DAY_MS),
+    };
+    let written = std::fs::read(&config.paths.journal).unwrap();
+    let read = |port: Option<serde_json::Value>| {
+        let mut rewritten = 0;
+        let lines: Vec<Vec<u8>> = written
+            .split(|b| *b == b'\n')
+            .map(|body| {
+                let Ok(mut line) = serde_json::from_slice::<serde_json::Value>(body) else {
+                    return body.to_vec();
+                };
+                if line["type"] != "connected" {
+                    return body.to_vec();
+                }
+                let fields = line.as_object_mut().unwrap();
+                fields.remove("crc32c");
+                assert!(fields.remove("local_port").is_some(), "written by ingest");
+                if let Some(port) = &port {
+                    fields.insert("local_port".to_owned(), port.clone());
+                }
+                rewritten += 1;
+                mie_cli::journal::with_check(line.to_string().as_bytes())
+            })
+            .collect();
+        assert_eq!(rewritten, 2);
+        std::fs::write(&config.paths.journal, lines.join(&b'\n')).unwrap();
+        let runs = read_runs(&config.paths, "binance-um").unwrap();
+        (runs, run_replay(&request))
+    };
+    let null = read(Some(serde_json::Value::Null));
+    assert!(null.1.0.pass, "{}", null.1.1);
+    assert_eq!(null.0.runs.len(), 2);
+    assert_eq!(read(Some(50_001.into())), null);
+    assert_eq!(read(None), null);
+}
+
 #[test]
 fn the_same_window_replays_to_the_same_bytes_and_matches_the_journal() {
     let dir = TempDir::new("replay-determinism");
