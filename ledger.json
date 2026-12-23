@@ -2694,16 +2694,16 @@
    "title": "docs: split 17 ADRs and the #28 report into parts under 32,768 bytes (part 2 of #242)",
    "epic": 242,
    "order": 105,
-   "state": "ready",
-   "owner": null,
-   "user": null,
-   "machine": null,
-   "session": null,
-   "dispatched": null,
+   "state": "claimed",
+   "owner": "fba38d29",
+   "user": "ylohnitram",
+   "machine": "df82df",
+   "session": true,
+   "dispatched": true,
    "parked": null,
    "pr": null,
-   "note": "added by sync — run reorder",
-   "updated_at": "2026-12-23T22:37:01+00:00",
+   "note": "",
+   "updated_at": "2026-12-23T22:37:13+00:00",
    "priority": "P3",
    "size": "small",
    "deps": [
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T12:45:14+00:00",
-   "issue": 224,
-   "from": "ready",
-   "to": "claimed",
-   "by": "03276272",
-   "note": ""
-  },
   {
    "at": "2026-11-16T12:46:51+00:00",
    "issue": 224,
@@ -3140,6 +3132,14 @@
    "to": "ready",
    "by": "sync",
    "note": null
+  },
+  {
+   "at": "2026-12-23T22:37:13+00:00",
+   "issue": 244,
+   "from": "ready",
+   "to": "claimed",
+   "by": "fba38d29",
+   "note": "dispatched"
   }
  ],
  "open": [
@@ -3169,7 +3169,7 @@
   242,
   244
  ],
- "updated_at": "2026-12-23T22:37:01+00:00",
+ "updated_at": "2026-12-23T22:37:13+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3192,5 +3192,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-23T22:36:56+00:00"
+ "synced_at": "2026-12-23T22:37:11+00:00"
 }
