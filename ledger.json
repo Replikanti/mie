@@ -2694,7 +2694,7 @@
    "title": "docs: split 17 ADRs and the #28 report into parts under 32,768 bytes (part 2 of #242)",
    "epic": 242,
    "order": 105,
-   "state": "blocked",
+   "state": "ready",
    "owner": null,
    "user": null,
    "machine": null,
@@ -2703,7 +2703,7 @@
    "parked": null,
    "pr": null,
    "note": "added by sync — run reorder",
-   "updated_at": "2026-12-23T14:30:08+00:00",
+   "updated_at": "2026-12-23T22:37:01+00:00",
    "priority": "P3",
    "size": "small",
    "deps": [
@@ -2720,16 +2720,16 @@
    "title": "ci: check markdown sizes, the CLAUDE.md pointer and relative links; split the changelog (part 1 of #242)",
    "epic": 242,
    "order": 106,
-   "state": "pr-review",
-   "owner": "13c0c951",
-   "user": "ylohnitram",
-   "machine": "df82df",
-   "session": true,
-   "dispatched": true,
+   "state": "done",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
    "parked": null,
    "pr": 245,
    "note": "PR #245 open",
-   "updated_at": "2026-12-23T17:42:01+00:00",
+   "updated_at": "2026-12-23T22:36:56+00:00",
    "priority": "P3",
    "size": "medium",
    "deps": [],
@@ -2741,22 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T12:41:10+00:00",
-   "issue": 225,
-   "from": "pr-review",
-   "to": "done",
-   "by": "d6f2af4d",
-   "note": null
-  },
-  {
-   "at": "2026-11-16T12:41:14+00:00",
-   "issue": 224,
-   "from": "blocked",
-   "to": "ready",
-   "by": "sync",
-   "note": null
-  },
   {
    "at": "2026-11-16T12:45:14+00:00",
    "issue": 224,
@@ -3140,6 +3124,22 @@
    "to": "pr-review",
    "by": "sync",
    "note": "PR #245 open"
+  },
+  {
+   "at": "2026-12-23T22:36:56+00:00",
+   "issue": 243,
+   "from": "pr-review",
+   "to": "done",
+   "by": "13c0c951",
+   "note": null
+  },
+  {
+   "at": "2026-12-23T22:37:01+00:00",
+   "issue": 244,
+   "from": "blocked",
+   "to": "ready",
+   "by": "sync",
+   "note": null
   }
  ],
  "open": [
@@ -3167,10 +3167,9 @@
   171,
   236,
   242,
-  243,
   244
  ],
- "updated_at": "2026-12-23T17:50:57+00:00",
+ "updated_at": "2026-12-23T22:37:01+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3193,5 +3192,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-23T17:41:58+00:00"
+ "synced_at": "2026-12-23T22:36:56+00:00"
 }
