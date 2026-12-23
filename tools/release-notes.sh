@@ -1,8 +1,11 @@
 #!/bin/sh
 # Prints the body of the `## [X.Y.Z]` section of CHANGELOG.md (up to the next
-# `## [` heading), for use as GitHub release notes. Usage:
+# `## ` heading), for use as GitHub release notes. Usage:
 #
 #   tools/release-notes.sh <X.Y.Z> [CHANGELOG]
+#
+# A relative link does not resolve on a release page, so a link into docs/
+# is printed as a link to that file at the release's tag.
 #
 # Fails when the section is missing or empty, so a release can never be
 # published with an empty body. POSIX sh, dash-safe; used by the release
@@ -22,7 +25,7 @@ if [ ! -f "$changelog" ]; then
 fi
 
 notes=$(awk -v want="## [$version]" '
-  index($0, "## [") == 1 {
+  index($0, "## ") == 1 {
     if (on) exit
     on = (index($0, want) == 1)
     next
@@ -36,7 +39,8 @@ if [ -z "$(printf '%s' "$notes" | tr -d ' \t\n\r')" ]; then
   exit 1
 fi
 
-printf '%s\n' "$notes" | awk '
+printf '%s\n' "$notes" | awk -v docs="](https://github.com/Replikanti/mie/blob/v$version/docs/" '
+  { gsub(/\]\(docs\//, docs) }
   NF { started = 1 }
   started { lines[++n] = $0 }
   END {

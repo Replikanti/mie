@@ -64,6 +64,9 @@ cargo deny check
   lock, validity via `FeatureValue`.
 - Every new dependency is justified in a `Cargo.toml` comment; licenses per
   `deny.toml`. Core crates take none (ADR-025).
+- A markdown file has at most 32,768 bytes, an `AGENTS.md` at most 16,384,
+  and relative links resolve; `crates/mie-cli/tests/markdown.rs` checks it.
+  How to split one: `docs/adr/README.md`, for the changelog `docs/release.md`.
 - Releases: `CHANGELOG.md` + tag-triggered workflow, recipe in `docs/release.md`.
 - Public repository: no local paths, credentials, API keys or private data.
 - This file is the instruction file for every coding agent. `CLAUDE.md` holds

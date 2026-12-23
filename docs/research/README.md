@@ -15,6 +15,9 @@ every result, null results included.
 - `NNN-slug-coverage.md`: for a study whose window is read in a later
   issue, the output of its coverage run, which reads no outcome: the units
   each cell can reach, written before any outcome is read.
+- `NNN-slug/NN-topic.md`: the parts of a report over the size limit of a
+  markdown file, numbered from 02; `NNN-slug.md` stays part one and lists
+  them. Limit and rules: "Size" in [`docs/adr/README.md`](../adr/README.md).
 
 No data files: a report names its dataset by content hash, and the dataset
 is rebuilt from versioned raw data (ADR-057 D3).

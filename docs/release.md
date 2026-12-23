@@ -26,8 +26,19 @@ patch. The single source of truth is `[workspace.package] version` in
      `## [X.Y.Z] - YYYY-MM-DD` and add a fresh empty `## [Unreleased]` above
      it. Headings are Keep a Changelog: `Added`, `Changed`, `Fixed`,
      `Removed`.
+   - When the section has parts (a table of links into
+     `docs/changelog/unreleased/`), rename their directory with
+     `git mv docs/changelog/unreleased docs/changelog/X.Y.Z` and change the
+     table's links to it.
+   - Move the section of the previous release, with its heading, to
+     `docs/changelog/<version>.md` under the title line
+     `# [Changelog](../../CHANGELOG.md), <version>`, and link that file under
+     `## Older releases`, the last section of `CHANGELOG.md`. Links in the
+     moved text are now relative to `docs/changelog/`.
    - Preview the notes: `tools/release-notes.sh X.Y.Z`. It fails when the
-     section is missing or empty.
+     section is missing or empty. It prints the section in `CHANGELOG.md`
+     and turns links into `docs/` into links at the tag, so the notes show
+     the entries that stand there and link the parts.
    - The PR body carries the usual `Closes #N` or `No-Issue: <reason>` line.
 2. **Tag after the merge.** Tag the squash-merge commit and push the tag
    immediately: `git tag vX.Y.Z <merge-sha> && git push origin vX.Y.Z`. A merge
@@ -35,6 +46,27 @@ patch. The single source of truth is `[workspace.package] version` in
 3. **Verify.** The workflow publishes `mie-vX.Y.Z-linux-x86_64` and
    `mie-vX.Y.Z-linux-x86_64.sha256`. Download both and run
    `sha256sum -c mie-vX.Y.Z-linux-x86_64.sha256`.
+
+## When the changelog is over its limit
+
+A markdown file here has at most 32,768 bytes (why: "Size" in
+[`docs/adr/README.md`](adr/README.md)), and `cargo test --workspace` fails
+when `CHANGELOG.md` has more. The PR that hits the limit moves the entries
+under `## [Unreleased]`, except the newest, unchanged and with their `###`
+headings into the next `docs/changelog/unreleased/NN-<topic>.md`:
+
+- The first line of the new file is
+  `# [Changelog](../../../CHANGELOG.md), part N: <holds>`, where `<holds>`
+  names the moved headings and, when a heading runs over several parts, its
+  first and last entry here.
+- The table under `## [Unreleased]` gets the row
+  `| [N](docs/changelog/unreleased/NN-<topic>.md) | <holds> |`.
+- Links in the moved text are now relative to the new directory.
+- The PR shows the two commands under "Review gate for a split" in
+  [`docs/adr/README.md`](adr/README.md), with `f=CHANGELOG.md` and
+  `d=docs/changelog/unreleased`.
+
+New entries always go into `CHANGELOG.md`, below the table.
 
 ## What the workflow checks
 
