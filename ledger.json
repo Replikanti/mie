@@ -2720,16 +2720,16 @@
    "title": "ci: check markdown sizes, the CLAUDE.md pointer and relative links; split the changelog (part 1 of #242)",
    "epic": 242,
    "order": 106,
-   "state": "claimed",
-   "owner": "9d7c20cf",
-   "user": "ylohnitram",
-   "machine": "df82df",
-   "session": true,
+   "state": "ready",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
    "dispatched": null,
    "parked": null,
    "pr": null,
-   "note": "",
-   "updated_at": "2026-12-23T14:30:15+00:00",
+   "note": "PR #240 merged, free to start; approved plan is in the issue body",
+   "updated_at": "2026-12-23T16:51:03+00:00",
    "priority": "P3",
    "size": "medium",
    "deps": [],
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T09:06:56+00:00",
-   "issue": 225,
-   "from": "ready",
-   "to": "claimed",
-   "by": "d6f2af4d",
-   "note": ""
-  },
   {
    "at": "2026-11-16T09:09:37+00:00",
    "issue": 225,
@@ -3140,6 +3132,14 @@
    "to": "accepting",
    "by": "5e9a004f",
    "note": "live capture sessions with evidence 2026-12-28, 29, 30 and 2027-01-04, 05 (14:15-21:15 UTC); then PR 3 closes the issue"
+  },
+  {
+   "at": "2026-12-23T16:51:03+00:00",
+   "issue": 243,
+   "from": "claimed",
+   "to": "ready",
+   "by": "9d7c20cf",
+   "note": "PR #240 merged, free to start; approved plan is in the issue body"
   }
  ],
  "open": [
@@ -3170,7 +3170,7 @@
   243,
   244
  ],
- "updated_at": "2026-12-23T16:50:46+00:00",
+ "updated_at": "2026-12-23T16:51:03+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
