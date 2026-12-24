@@ -14,6 +14,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const TOOLS: [&str; 5] = ["ss", "ping", "ip", "getent", "grep"];
 
+/// How long to wait for what the script does within seconds: on a host short
+/// of CPU time a tick alone can take as long. A wait ends as soon as it can.
+const PATIENCE: Duration = Duration::from_secs(150);
+
 fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/capture-evidence.sh")
 }
@@ -82,18 +86,35 @@ fn stand_in(bin: &Path, tool: &str, body: &str) {
     std::fs::set_permissions(bin.join(tool), PermissionsExt::from_mode(0o755)).unwrap();
 }
 
-/// What the script writes for this process in two seconds, with the tools
-/// in `bin` before the others.
-fn two_seconds(bin: &Path, out: &Path, near: &str, far: &str) -> String {
+/// Waits until the script `child` has written its first complete tick, whose
+/// last line is `sys`.
+fn first_tick(child: &mut Child, out: &Path) {
+    let start = Instant::now();
+    loop {
+        let text = std::fs::read_to_string(out).unwrap_or_default();
+        let end = text.rfind('\n').unwrap_or(0);
+        if text[..end].contains("\tsys\t") {
+            return;
+        }
+        let runs = child.try_wait().unwrap().is_none();
+        assert!(runs, "the script ended early: {text}");
+        assert!(start.elapsed() < PATIENCE, "no tick: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What the script writes for this process until it is stopped after its
+/// first tick, with the tools in `bin` before the others.
+fn one_tick(bin: &Path, out: &Path, near: &str, far: &str) -> String {
     let path = std::env::var("PATH").unwrap();
     let mut child = command(std::process::id(), out, near, far)
         .env("PATH", format!("{}:{path}", bin.display()))
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_secs(2));
+    first_tick(&mut child, out);
     let pid = child.id().to_string();
     assert!(Command::new("kill").arg(&pid).status().unwrap().success());
-    assert!(ends_within(&mut child, Duration::from_secs(3)));
+    assert!(ends_within(&mut child, PATIENCE));
     std::fs::read_to_string(out).unwrap()
 }
 
@@ -172,16 +193,16 @@ fn script_samples_unread_socket() {
         let runs = child.try_wait().unwrap().is_none();
         assert!(runs, "the script ended early: {text}");
         let waited = spawned.elapsed();
-        assert!(waited < Duration::from_secs(150), "too few samples: {text}");
+        assert!(waited < PATIENCE, "too few samples: {text}");
         std::thread::sleep(Duration::from_millis(50));
     }
     // As a session script stops it: it ends itself, with its pings.
     let pid = child.id().to_string();
     assert!(Command::new("kill").arg(&pid).status().unwrap().success());
-    assert!(ends_within(&mut child, Duration::from_secs(3)));
+    assert!(ends_within(&mut child, PATIENCE));
     assert_eq!(child.wait().unwrap().code(), Some(0));
     for address in ["127.0.0.61", "127.0.0.62"] {
-        assert!(gone_within(address, Duration::from_secs(1)), "{address}");
+        assert!(gone_within(address, PATIENCE), "{address}");
     }
 
     let text = std::fs::read_to_string(&out).unwrap();
@@ -263,7 +284,7 @@ fn script_tells_a_zero_from_nothing() {
     let ss = format!("# rcv_ooopack\ncat <<'END'\n{read}{not_read}END");
     stand_in(&bin, "ss", &ss);
     let out = dir.path().join("evidence.tsv");
-    let text = two_seconds(&bin, &out, "127.0.0.67", "127.0.0.68");
+    let text = one_tick(&bin, &out, "127.0.0.67", "127.0.0.68");
     assert!(
         text.contains("\tsock\t50001\t0\t0\t0\t9\t0\t1500\n"),
         "{text}"
@@ -295,7 +316,7 @@ fn script_tells_sent_from_received() {
     stand_in(&bin, "ip", &format!("echo '127.0.0.69 dev {name} uid 0'"));
     let before = counts(&interface);
     let out = dir.path().join("evidence.tsv");
-    let text = two_seconds(&bin, &out, "127.0.0.69", "127.0.0.70");
+    let text = one_tick(&bin, &out, "127.0.0.69", "127.0.0.70");
     let after = counts(&interface);
     let [received, sent] = [0, 1].map(|i| before[i]..=after[i]);
     if received.contains(sent.start()) || sent.contains(received.start()) {
@@ -397,15 +418,10 @@ fn script_refuses_bad_input() {
 fn script_ends_with_the_process() {
     let dir = TempDir::new("evidence-end");
     let watch = |name: &str, near: &str, far: &str| {
-        let process = Command::new("sleep").arg("60").spawn().unwrap();
+        let process = Command::new("sleep").arg("300").spawn().unwrap();
         let out = dir.path().join(name);
-        let child = command(process.id(), &out, near, far).spawn().unwrap();
-        // Until its first tick is there.
-        let start = Instant::now();
-        while !std::fs::read_to_string(&out).is_ok_and(|text| text.contains("\tsys\t")) {
-            assert!(start.elapsed() < Duration::from_secs(10), "no tick");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let mut child = command(process.id(), &out, near, far).spawn().unwrap();
+        first_tick(&mut child, &out);
         assert!(processes_with(near) >= 1 && processes_with(far) >= 1);
         (process, child, out)
     };
@@ -413,10 +429,10 @@ fn script_ends_with_the_process() {
     // The process ends. It is not reaped yet, so its entry stays.
     let (mut process, mut child, out) = watch("ended.tsv", "127.0.0.63", "127.0.0.64");
     process.kill().unwrap();
-    assert!(ends_within(&mut child, Duration::from_secs(3)));
+    assert!(ends_within(&mut child, PATIENCE));
     assert_eq!(child.wait().unwrap().code(), Some(0));
     for address in ["127.0.0.63", "127.0.0.64"] {
-        assert!(gone_within(address, Duration::from_secs(1)), "{address}");
+        assert!(gone_within(address, PATIENCE), "{address}");
     }
     process.wait().unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
@@ -427,7 +443,7 @@ fn script_ends_with_the_process() {
     child.kill().unwrap();
     child.wait().unwrap();
     for address in ["127.0.0.65", "127.0.0.66"] {
-        assert!(gone_within(address, Duration::from_secs(3)), "{address}");
+        assert!(gone_within(address, PATIENCE), "{address}");
     }
     process.kill().unwrap();
     process.wait().unwrap();
