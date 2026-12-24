@@ -2653,8 +2653,8 @@
    "dispatched": true,
    "parked": null,
    "pr": 240,
-   "note": "live capture sessions with evidence 2026-12-28, 29, 30 and 2027-01-04, 05 (14:15-21:15 UTC); then PR 3 closes the issue",
-   "updated_at": "2026-12-23T16:50:46+00:00",
+   "note": "evening captures armed (timer mie236-session, 2026-12-28, 29, 30, 2027-01-04, 05; setup in ~/mie-soak/issue-236/RUN.txt); after each one the session evaluates out/<day>-lag.tsv; then PR 3 closes the issue",
+   "updated_at": "2026-12-24T01:41:28+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T13:26:22+00:00",
-   "issue": 224,
-   "from": "implementing",
-   "to": "pr-review",
-   "by": "03276272",
-   "note": null
-  },
   {
    "at": "2026-11-16T14:23:54+00:00",
    "issue": 224,
@@ -3140,6 +3132,14 @@
    "to": "implementing",
    "by": "fba38d29",
    "note": null
+  },
+  {
+   "at": "2026-12-24T01:41:28+00:00",
+   "issue": 236,
+   "from": "accepting",
+   "to": "accepting",
+   "by": "5e9a004f",
+   "note": "evening captures armed (timer mie236-session, 2026-12-28, 29, 30, 2027-01-04, 05; setup in ~/mie-soak/issue-236/RUN.txt); after each one the session evaluates out/<day>-lag.tsv; then PR 3 closes the issue"
   }
  ],
  "open": [
@@ -3169,7 +3169,7 @@
   242,
   244
  ],
- "updated_at": "2026-12-23T22:38:39+00:00",
+ "updated_at": "2026-12-24T01:41:28+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3180,7 +3180,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1798047721,
+  "at": 1798076488,
   "private": false
  },
  "profiles": {
