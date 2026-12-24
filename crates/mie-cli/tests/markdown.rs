@@ -19,26 +19,7 @@ const SKIPPED: [&str; 4] = [".git", "target", "worktrees", "data"];
 
 /// The documents still to be split (#242). The list only shrinks: an entry
 /// whose file is within its limit is a finding.
-const OVER_LIMIT: &[&str] = &[
-    "docs/adr/032-binance-live-capture.md",
-    "docs/adr/036-volume-profile.md",
-    "docs/adr/037-market-structure.md",
-    "docs/adr/038-binance-order-book-sync.md",
-    "docs/adr/050-aggtrades-fold-from-the-trades-archive.md",
-    "docs/adr/051-order-flow-candidates.md",
-    "docs/adr/052-history-chain-and-warm-start.md",
-    "docs/adr/053-bias-and-trigger-rules.md",
-    "docs/adr/054-context-records-and-sampling.md",
-    "docs/adr/055-forward-outcome-labels.md",
-    "docs/adr/056-forward-outcome-labels-v2.md",
-    "docs/adr/057-conditional-outcome-dataset.md",
-    "docs/adr/058-order-flow-conditional-studies.md",
-    "docs/adr/060-backtest-semantics-on-spec-text-v1.md",
-    "docs/adr/062-raw-data-retention-and-storage-tiers.md",
-    "docs/adr/064-p1-replication-pre-registration.md",
-    "docs/adr/065-intact-hot-journal-and-import-ledger-repair.md",
-    "docs/research/028-order-flow-interactions.md",
-];
+const OVER_LIMIT: &[&str] = &[];
 
 /// Everything wrong with the markdown files under `root`, sorted; the files
 /// in `over_limit` may be, and must be, over their size limit.
