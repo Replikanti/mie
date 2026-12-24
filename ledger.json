@@ -2669,16 +2669,16 @@
    "title": "docs: split the 19 markdown files over 32,768 bytes so an agent loads each file whole, and check the limit in CI",
    "epic": null,
    "order": 104,
-   "state": "blocked",
+   "state": "pr-review",
    "owner": null,
    "user": null,
    "machine": null,
    "session": null,
    "dispatched": null,
    "parked": null,
-   "pr": null,
-   "note": "tracker: work is in #243, then #244",
-   "updated_at": "2026-12-23T14:30:08+00:00",
+   "pr": 246,
+   "note": "PR #246 open",
+   "updated_at": "2026-12-24T02:05:44+00:00",
    "priority": "P3",
    "size": "large",
    "deps": [
@@ -2694,16 +2694,16 @@
    "title": "docs: split 17 ADRs and the #28 report into parts under 32,768 bytes (part 2 of #242)",
    "epic": 242,
    "order": 105,
-   "state": "implementing",
+   "state": "pr-review",
    "owner": "fba38d29",
    "user": "ylohnitram",
    "machine": "df82df",
    "session": true,
    "dispatched": true,
    "parked": null,
-   "pr": null,
-   "note": "",
-   "updated_at": "2026-12-23T22:38:39+00:00",
+   "pr": 246,
+   "note": "PR #246 open",
+   "updated_at": "2026-12-24T02:05:44+00:00",
    "priority": "P3",
    "size": "small",
    "deps": [
@@ -2741,22 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T14:23:54+00:00",
-   "issue": 224,
-   "from": "pr-review",
-   "to": "ready",
-   "by": "03276272",
-   "note": "PR 1 of 3 merged (#231, 2d33839); next: PR 2 of 3 (attribution between hot and the copies) per the approved plan; ADR-066 stays proposed"
-  },
-  {
-   "at": "2026-11-16T19:15:31+00:00",
-   "issue": 224,
-   "from": "ready",
-   "to": "claimed",
-   "by": "2a350f3b",
-   "note": ""
-  },
   {
    "at": "2026-11-16T19:16:42+00:00",
    "issue": 224,
@@ -3140,6 +3124,22 @@
    "to": "accepting",
    "by": "5e9a004f",
    "note": "evening captures armed (timer mie236-session, 2026-12-28, 29, 30, 2027-01-04, 05; setup in ~/mie-soak/issue-236/RUN.txt); after each one the session evaluates out/<day>-lag.tsv; then PR 3 closes the issue"
+  },
+  {
+   "at": "2026-12-24T02:05:44+00:00",
+   "issue": 244,
+   "from": "implementing",
+   "to": "pr-review",
+   "by": "sync",
+   "note": "PR #246 open"
+  },
+  {
+   "at": "2026-12-24T02:05:44+00:00",
+   "issue": 242,
+   "from": "blocked",
+   "to": "pr-review",
+   "by": "sync",
+   "note": "PR #246 open"
   }
  ],
  "open": [
@@ -3169,7 +3169,7 @@
   242,
   244
  ],
- "updated_at": "2026-12-24T01:41:28+00:00",
+ "updated_at": "2026-12-24T02:05:44+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3192,5 +3192,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-23T22:37:36+00:00"
+ "synced_at": "2026-12-24T02:05:41+00:00"
 }
