@@ -2669,7 +2669,7 @@
    "title": "docs: split the 19 markdown files over 32,768 bytes so an agent loads each file whole, and check the limit in CI",
    "epic": null,
    "order": 104,
-   "state": "pr-review",
+   "state": "done",
    "owner": null,
    "user": null,
    "machine": null,
@@ -2677,8 +2677,8 @@
    "dispatched": null,
    "parked": null,
    "pr": 246,
-   "note": "PR #246 open",
-   "updated_at": "2026-12-24T02:05:44+00:00",
+   "note": "closed on GitHub",
+   "updated_at": "2026-12-24T09:30:34+00:00",
    "priority": "P3",
    "size": "large",
    "deps": [
@@ -2694,16 +2694,16 @@
    "title": "docs: split 17 ADRs and the #28 report into parts under 32,768 bytes (part 2 of #242)",
    "epic": 242,
    "order": 105,
-   "state": "pr-review",
-   "owner": "fba38d29",
-   "user": "ylohnitram",
-   "machine": "df82df",
-   "session": true,
-   "dispatched": true,
+   "state": "done",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
    "parked": null,
    "pr": 246,
    "note": "PR #246 open",
-   "updated_at": "2026-12-24T02:05:44+00:00",
+   "updated_at": "2026-12-24T09:30:31+00:00",
    "priority": "P3",
    "size": "small",
    "deps": [
@@ -2741,22 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T19:16:42+00:00",
-   "issue": 224,
-   "from": "claimed",
-   "to": "implementing",
-   "by": "2a350f3b",
-   "note": "PR 2 of 3 (attribution between hot and copies)"
-  },
-  {
-   "at": "2026-11-16T20:27:07+00:00",
-   "issue": 224,
-   "from": "implementing",
-   "to": "pr-review",
-   "by": "2a350f3b",
-   "note": null
-  },
   {
    "at": "2026-11-16T21:03:51+00:00",
    "issue": 224,
@@ -3140,6 +3124,22 @@
    "to": "pr-review",
    "by": "sync",
    "note": "PR #246 open"
+  },
+  {
+   "at": "2026-12-24T09:30:31+00:00",
+   "issue": 244,
+   "from": "pr-review",
+   "to": "done",
+   "by": "fba38d29",
+   "note": null
+  },
+  {
+   "at": "2026-12-24T09:30:34+00:00",
+   "issue": 242,
+   "from": "pr-review",
+   "to": "done",
+   "by": "sync",
+   "note": "closed on GitHub"
   }
  ],
  "open": [
@@ -3165,11 +3165,9 @@
   106,
   161,
   171,
-  236,
-  242,
-  244
+  236
  ],
- "updated_at": "2026-12-24T02:12:47+00:00",
+ "updated_at": "2026-12-24T09:30:34+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3180,7 +3178,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1798076488,
+  "at": 1798104634,
   "private": false
  },
  "profiles": {
@@ -3192,5 +3190,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-24T02:05:41+00:00"
+ "synced_at": "2026-12-24T09:30:31+00:00"
 }
