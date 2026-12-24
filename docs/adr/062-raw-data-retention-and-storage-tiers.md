@@ -50,7 +50,7 @@ cited as M1-n.
 | [6](062-raw-data-retention-and-storage-tiers/06-d11-replication.md) | D11. Copies of live-only data and their verification |
 | [7](062-raw-data-retention-and-storage-tiers/07-d11-hot-restore.md) | D11, continued: The hot restore after a hot-disk loss |
 | [8](062-raw-data-retention-and-storage-tiers/08-d11-held-archive-parts.md) | D11, continued: Held archive parts and their resolution |
-| [9](062-raw-data-retention-and-storage-tiers/09-d11-replace-commit.md) | D11, continued: As amended (#216): read-only roots leave the replace's commit point, and RQ2 refuses only a path they alone hold |
+| [9](062-raw-data-retention-and-storage-tiers/09-d11-replace-commit.md) | D11, continued: As amended (#216); Why a restore and not "the capture continues" |
 | [10](062-raw-data-retention-and-storage-tiers/10-d11-verify-and-repair.md) | D11, continued: Periodic verification; P, the verification period; On a finding; As implemented (#192): `mie store verify` and `mie store repair` |
 | [11](062-raw-data-retention-and-storage-tiers/11-numbers.md) | Numbers and where they come from |
 | [12](062-raw-data-retention-and-storage-tiers/12-alternatives-and-acceptance.md) | Alternatives considered; Accept when; Acceptance |
@@ -413,7 +413,7 @@ Part 7, moved unchanged: [D11, continued: The hot restore after a hot-disk loss]
 
 Part 8, moved unchanged: [D11, continued: Held archive parts and their resolution](062-raw-data-retention-and-storage-tiers/08-d11-held-archive-parts.md).
 
-Part 9, moved unchanged: [D11, continued: As amended (#216): read-only roots leave the replace's commit point, and RQ2 refuses only a path they alone hold](062-raw-data-retention-and-storage-tiers/09-d11-replace-commit.md).
+Part 9, moved unchanged: [D11, continued: As amended (#216); Why a restore and not "the capture continues"](062-raw-data-retention-and-storage-tiers/09-d11-replace-commit.md).
 
 Part 10, moved unchanged: [D11, continued: Periodic verification; P, the verification period; On a finding; As implemented (#192): `mie store verify` and `mie store repair`](062-raw-data-retention-and-storage-tiers/10-d11-verify-and-repair.md).
 

@@ -1,4 +1,4 @@
-# [ADR-062](../062-raw-data-retention-and-storage-tiers.md), part 9: D11, continued: As amended (#216): read-only roots leave the replace's commit point, and RQ2 refuses only a path they alone hold
+# [ADR-062](../062-raw-data-retention-and-storage-tiers.md), part 9: D11, continued: As amended (#216); Why a restore and not "the capture continues"
 
   - **As amended (#216): read-only roots leave the replace's commit
     point, and RQ2 refuses only a path they alone hold.**

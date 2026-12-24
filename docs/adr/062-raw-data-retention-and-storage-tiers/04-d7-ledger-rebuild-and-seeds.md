@@ -443,4 +443,3 @@
     every `mie ingest` start until the rebuild. The cost is that such a
     start does not stop on the problem: the journal keys record it, and
     the warm-up, replay and equivalence fail on the same store.
-

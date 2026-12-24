@@ -239,4 +239,3 @@ are unattributed (D2's limits), it stays the operator's explicit choice,
 also when two copies agree on bytes it drops: in a fork both sides hold
 live lines, and without the flag the state would have no mie command at
 all.
-

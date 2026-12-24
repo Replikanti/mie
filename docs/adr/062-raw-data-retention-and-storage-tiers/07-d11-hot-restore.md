@@ -363,4 +363,3 @@
     data of the unrecorded copies. Each D9 store is restored by its own
     `mie store restore --config`. A read-only root's place in a replace
     is D11 *As amended (#216)*.
-

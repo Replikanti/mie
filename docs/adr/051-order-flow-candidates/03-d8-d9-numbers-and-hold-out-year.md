@@ -270,4 +270,3 @@
       the attestation that no run read the hold-out year before the rule
       merged is on
       [#124](https://github.com/Replikanti/mie/issues/124#issuecomment-6133856444).
-

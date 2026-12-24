@@ -189,4 +189,3 @@ legs' fees, funding the D7 sum.
   rendered even when its bucket is empty, so the set of lines does not
   depend on the data. A bucket's drawdown runs over that bucket's trades
   only.
-

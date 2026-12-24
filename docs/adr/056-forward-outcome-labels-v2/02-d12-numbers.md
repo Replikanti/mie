@@ -45,4 +45,3 @@
 | 60 h | The 4h warm-up: no 4h or 1d race on a shorter live store | — (a reachability limit, flagged below) |
 
 There is no other number.
-

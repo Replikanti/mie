@@ -231,4 +231,3 @@
       record: 6.1 GB of anonymous memory over the 2 254 454 records of the
       34 h run `20261016T225606Z` (ADR-053, Acceptance, measured with
       `run_replay` before ADR-063 made it stream).
-

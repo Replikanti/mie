@@ -295,4 +295,3 @@ What breaks:
   and raw data is lost;
 - a copy device too small or full: copies stop, files stay below k, hot
   removal waits (D6), hot fills, and the same failure follows.
-

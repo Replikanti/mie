@@ -190,4 +190,3 @@ is unknown.
 - **`Neither` is an outcome, not censoring:** the window closed with full
   coverage, no censor reached it before its label was emitted, and neither
   barrier was touched.
-

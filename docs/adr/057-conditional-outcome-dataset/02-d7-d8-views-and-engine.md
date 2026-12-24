@@ -215,4 +215,3 @@ race's touch, c for the race's censor:
   instance (the partially cached `check` run already needed 0.63 of the
   laptop's fully cold time), and a hung job still fails within about an
   hour. The old 15 and 20 min are below every cold measurement here.
-

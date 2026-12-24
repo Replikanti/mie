@@ -326,4 +326,3 @@ Every other figure in the text is an identifier (an ADR, issue, id or
 hash), a constant that follows from a row above (2⁶³ − 1 from the i64
 range, 10⁸ from the 8 decimals, 1 095 settlements from the event count),
 or a 0 or 1 that a rule defines.
-

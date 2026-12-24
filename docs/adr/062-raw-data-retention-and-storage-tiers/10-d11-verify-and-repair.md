@@ -274,4 +274,3 @@
       target's journal copy moves past the refilled files. The repair
       passes only when every item was repaired or re-verified, nothing was
       refused or lost, and the closing pass passed.
-

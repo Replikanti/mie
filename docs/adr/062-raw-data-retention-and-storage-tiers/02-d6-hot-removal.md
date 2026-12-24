@@ -231,4 +231,3 @@
   leftovers are not affected: their records are already written.
 - **A partition that disappears while it is read** is never read as
   empty; D7 states the rule.
-

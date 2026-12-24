@@ -42,4 +42,3 @@
 | Supersede records exempt for G = 600 000 ms on hot | V8: 2 × `seal_interval_secs` (300 s) | a record has no part to age, so its own mtime on hot gives the replicator the same two intervals a part gets | Shorter: a record written just before a pass is checked before the pass copied it, a false `missing`. Longer: a damaged copy stays unnoticed for longer. A future mtime is never exempt |
 | ≤ 3 parts in memory during a re-admit | `RotationPolicy` defaults (1 000 000 rows, 128 MiB payload per part); the importer's orphan window | one part per day cursor; a daily file touches its day ± 1 | More days per file (a monthly `fundingRate` file, ≤ 33 days of a few rows each) stay small; a larger part limit raises the memory bound linearly |
 | Origin 2025-10-01 | ADR-052 D1 | — | Why growth has no bound: nothing before the origin can be deleted while it holds (Consequences) |
-

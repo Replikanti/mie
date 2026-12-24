@@ -245,4 +245,3 @@
      production cutover follows #99's cold sessions, so every chain would
      be refused until W3.
    - Runs without a history keep the lookback (decision 8).
-

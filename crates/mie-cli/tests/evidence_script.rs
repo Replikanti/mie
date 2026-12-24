@@ -18,6 +18,11 @@ const TOOLS: [&str; 5] = ["ss", "ping", "ip", "getent", "grep"];
 /// of CPU time a tick alone can take as long. A wait ends as soon as it can.
 const PATIENCE: Duration = Duration::from_secs(150);
 
+/// How long the script and its pings may take to end, which they do within a
+/// second or so. With `PATIENCE` it stays inside the 180 s that
+/// `script_samples_unread_socket` reports on.
+const END: Duration = Duration::from_secs(30);
+
 fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/capture-evidence.sh")
 }
@@ -114,7 +119,7 @@ fn one_tick(bin: &Path, out: &Path, near: &str, far: &str) -> String {
     first_tick(&mut child, out);
     let pid = child.id().to_string();
     assert!(Command::new("kill").arg(&pid).status().unwrap().success());
-    assert!(ends_within(&mut child, PATIENCE));
+    assert!(ends_within(&mut child, END));
     std::fs::read_to_string(out).unwrap()
 }
 
@@ -199,10 +204,10 @@ fn script_samples_unread_socket() {
     // As a session script stops it: it ends itself, with its pings.
     let pid = child.id().to_string();
     assert!(Command::new("kill").arg(&pid).status().unwrap().success());
-    assert!(ends_within(&mut child, PATIENCE));
+    assert!(ends_within(&mut child, END));
     assert_eq!(child.wait().unwrap().code(), Some(0));
     for address in ["127.0.0.61", "127.0.0.62"] {
-        assert!(gone_within(address, PATIENCE), "{address}");
+        assert!(gone_within(address, END), "{address}");
     }
 
     let text = std::fs::read_to_string(&out).unwrap();
@@ -429,10 +434,10 @@ fn script_ends_with_the_process() {
     // The process ends. It is not reaped yet, so its entry stays.
     let (mut process, mut child, out) = watch("ended.tsv", "127.0.0.63", "127.0.0.64");
     process.kill().unwrap();
-    assert!(ends_within(&mut child, PATIENCE));
+    assert!(ends_within(&mut child, END));
     assert_eq!(child.wait().unwrap().code(), Some(0));
     for address in ["127.0.0.63", "127.0.0.64"] {
-        assert!(gone_within(address, PATIENCE), "{address}");
+        assert!(gone_within(address, END), "{address}");
     }
     process.wait().unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
@@ -443,7 +448,7 @@ fn script_ends_with_the_process() {
     child.kill().unwrap();
     child.wait().unwrap();
     for address in ["127.0.0.65", "127.0.0.66"] {
-        assert!(gone_within(address, PATIENCE), "{address}");
+        assert!(gone_within(address, END), "{address}");
     }
     process.kill().unwrap();
     process.wait().unwrap();

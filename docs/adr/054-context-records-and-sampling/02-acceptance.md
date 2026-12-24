@@ -155,4 +155,3 @@ sampling adds no memory (records stream, D6). The live run took a process
 wall time of 1:13.90 (the tool reports 40.9 s of replay) at a peak RSS of
 6 248 084 kB: the 6.1 GB that ADR-053's Acceptance records for
 `LiveReplay::run_replay` collecting a whole run (#140), not the sampler.
-

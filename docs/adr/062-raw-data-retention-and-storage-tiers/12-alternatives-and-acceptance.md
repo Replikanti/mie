@@ -184,4 +184,3 @@ evidenced on #184 (each AW line there links its evidence):
 - Known open gap: #219 (Consequences).
 - The warm-up cost with a live segment on cold stays with #106
   (Consequences).
-

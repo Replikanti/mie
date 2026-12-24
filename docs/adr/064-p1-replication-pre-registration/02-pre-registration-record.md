@@ -201,4 +201,3 @@ findings.
     appeared, without `-dirty`. Every count, and 46 of 48 measurable, is
     identical, so the pins stay. The coverage report now holds this
     run's output.
-

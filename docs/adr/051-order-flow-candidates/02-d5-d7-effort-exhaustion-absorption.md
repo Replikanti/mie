@@ -379,4 +379,3 @@ run on the same clock (ADR-043 D6).
   band, `added` and `filled` there, the book window's coverage, whether the
   side was replenished, and `active`. Parameters: `band` = 0.0005,
   `replenish_rule` = `added_at_least_filled`.
-
