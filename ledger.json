@@ -2645,7 +2645,7 @@
    "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
    "epic": null,
    "order": 103,
-   "state": "accepting",
+   "state": "implementing",
    "owner": "87291767",
    "user": "ylohnitram",
    "machine": "df82df",
@@ -2653,8 +2653,8 @@
    "dispatched": true,
    "parked": null,
    "pr": 240,
-   "note": "sessions ended 2026-12-30 by exit A (owner): episode 12-30 19:58 UTC = network, local uplink or operator; 12-28 and 12-29 count, 12-30 does not (host clock set by another job). Timer disabled, 01-04/01-05 cancelled. Results: comment 8164875669. Open, on the owner's word: PR 3 (ADR-069 outcome) and the follow-up issue on the uplink for #106",
-   "updated_at": "2026-12-30T21:32:56+00:00",
+   "note": "closing: PR 3 (ADR-069 outcome, ADR-032 addendum) and the follow-up issue on the uplink for #106; sessions ended 2026-12-30 by exit A, results in comment 8164875669",
+   "updated_at": "2026-12-30T21:55:02+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T22:07:32+00:00",
-   "issue": 224,
-   "from": "implementing",
-   "to": "pr-review",
-   "by": "3f6cb79d",
-   "note": null
-  },
   {
    "at": "2026-11-17T00:12:18+00:00",
    "issue": 224,
@@ -3140,6 +3132,14 @@
    "to": "accepting",
    "by": "87291767",
    "note": "sessions ended 2026-12-30 by exit A (owner): episode 12-30 19:58 UTC = network, local uplink or operator; 12-28 and 12-29 count, 12-30 does not (host clock set by another job). Timer disabled, 01-04/01-05 cancelled. Results: comment 8164875669. Open, on the owner's word: PR 3 (ADR-069 outcome) and the follow-up issue on the uplink for #106"
+  },
+  {
+   "at": "2026-12-30T21:55:02+00:00",
+   "issue": 236,
+   "from": "accepting",
+   "to": "implementing",
+   "by": "87291767",
+   "note": "closing: PR 3 (ADR-069 outcome, ADR-032 addendum) and the follow-up issue on the uplink for #106; sessions ended 2026-12-30 by exit A, results in comment 8164875669"
   }
  ],
  "open": [
@@ -3167,7 +3167,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-30T21:32:56+00:00",
+ "updated_at": "2026-12-30T21:55:02+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
