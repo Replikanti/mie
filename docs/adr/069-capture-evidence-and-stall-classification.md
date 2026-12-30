@@ -496,9 +496,10 @@ missing for 5 min 33 s. The owner ended the sessions that day under "When
 the sessions end", so 01-04 and 01-05 were not run. Criterion 3 of #236 is
 met by a classified episode, not by five clean sessions.
 
-For the check of "A local place is not yet a verdict on the uplink": the
-host received 2.4 to 7.2 MB a minute in the seven minutes before, against
-34.5 MB in the median minute of the session, so it did not fill the uplink.
+For the check of "A local place is not yet a verdict on the uplink": in the
+seven minutes before, the host received 2.4 to 7.2 MB a minute and sent 0.5
+to 1.2 MB, against 34.5 MB and 1.8 MB in the median minute of the session.
+It did not fill the uplink in either direction.
 
 **What this does not show.**
 
