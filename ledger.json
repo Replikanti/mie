@@ -2738,17 +2738,33 @@
     "architecture"
    ],
    "manual": false
+  },
+  {
+   "issue": 247,
+   "title": "Continuous capture: the uplink requirement and the recovery from a loss of the uplink",
+   "epic": null,
+   "order": 107,
+   "state": "ready",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
+   "parked": null,
+   "pr": null,
+   "note": "added by sync — run reorder",
+   "updated_at": "2026-12-30T22:22:41+00:00",
+   "priority": "P2",
+   "size": "medium",
+   "deps": [],
+   "xdeps": [],
+   "areas": [
+    "data-plane"
+   ],
+   "manual": false
   }
  ],
  "log": [
-  {
-   "at": "2026-11-17T00:12:22+00:00",
-   "issue": 229,
-   "from": "blocked",
-   "to": "ready",
-   "by": "sync",
-   "note": null
-  },
   {
    "at": "2026-11-17T00:27:52+00:00",
    "issue": 227,
@@ -3140,6 +3156,14 @@
    "to": "pr-review",
    "by": "87291767",
    "note": null
+  },
+  {
+   "at": "2026-12-30T22:22:41+00:00",
+   "issue": 247,
+   "from": null,
+   "to": "ready",
+   "by": "sync",
+   "note": "added"
   }
  ],
  "open": [
@@ -3165,9 +3189,10 @@
   106,
   161,
   171,
-  236
+  236,
+  247
  ],
- "updated_at": "2026-12-30T22:21:10+00:00",
+ "updated_at": "2026-12-30T22:22:41+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3190,5 +3215,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-30T21:22:22+00:00"
+ "synced_at": "2026-12-30T22:22:34+00:00"
 }
