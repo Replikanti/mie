@@ -12,6 +12,7 @@
 - Amended: 2026-10-10 (#77)
 - Amended: 2026-12-11 (#99)
 - Amended: 2026-12-22 (#236)
+- Amended: 2026-12-30 (#236)
 
 | Part | Holds |
 |---|---|
@@ -321,3 +322,19 @@ rotation: <https://github.com/Replikanti/mie/issues/9#issuecomment-6070193785>.
 Part 2, moved unchanged: [Justification addendum (2026-10-10)](032-binance-live-capture/02-addendum-2026-10-10.md).
 
 Part 3, moved unchanged: [Justification addendum (2026-10-10); Justification addendum (2026-12-11); Justification addendum (2026-12-22)](032-binance-live-capture/03-addenda-from-2026-10-10-b.md).
+
+## Justification addendum (2026-12-30)
+
+Added for #236. Like the addenda before it, it changes no value, threshold,
+acceptance criterion or normative statement. D6 keeps 2000 ms.
+
+It records what the measurement announced in the addenda of 2026-12-11 and
+2026-12-22 found. The October stalls did not recur in the three US sessions
+of #236 (2026-12-28 to 12-30). The one classified episode is an outage of
+the mobile uplink
+([ADR-069, Outcome](069-capture-evidence-and-stall-classification.md#outcome)).
+Three sessions are too few to say that the October pattern is gone, and its
+cause stays unknown.
+
+No value of this ADR changes, and the hold-back stays 2000 ms. The share of
+US hours without a synced book under continuous capture is left to #247.

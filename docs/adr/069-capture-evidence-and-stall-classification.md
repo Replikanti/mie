@@ -1,6 +1,6 @@
 # ADR-069: Capture evidence and the stall classification rule
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
 
 Relation to earlier ADRs: ADR-032 describes live capture, and its
@@ -474,3 +474,51 @@ another uplink. So `uplink_received_bytes` and `uplink_sent_bytes` of the
 episode's `EVIDENCE` rows are looked at before that conclusion, against the
 minutes around it. They have no threshold and change no class. A file
 without the sent bytes still reads and shows `-` there.
+
+## Outcome
+
+Accepted on 2026-12-30. Three evening sessions ran with evidence: window
+14:30 to 21:00 UTC, build `c09c1bd`, mobile uplink. The rule was not changed
+after the first capture. Every figure here is from
+<https://github.com/Replikanti/mie/issues/236#issuecomment-8164875669>.
+
+| Session | Depth p99 | Minutes with depth and evidence | Counts |
+|---|---:|---:|---|
+| 2026-12-28 | 164 ms | 390 of 390 | yes |
+| 2026-12-29 | 142 ms | 390 of 390 | yes |
+| 2026-12-30 | 150 ms | 340 of 390 | no, 371 needed |
+
+**The exit.** On 2026-12-30 the minutes 19:58 to 20:01 UTC stalled: class
+**network**, place **local uplink or its operator**, by N2. Pings lost: near
+1 153 of 1 153, far 1 154 of 1 154; the uplink was down in all 240 seconds.
+The mobile connection had ended 6.2 hours after its renewal, and depth was
+missing for 5 min 33 s. The owner ended the sessions that day under "When
+the sessions end", so 01-04 and 01-05 were not run. Criterion 3 of #236 is
+met by a classified episode, not by five clean sessions.
+
+For the check of "A local place is not yet a verdict on the uplink": the
+host received 2.4 to 7.2 MB a minute in the seven minutes before, against
+34.5 MB in the median minute of the session, so it did not fill the uplink.
+
+**What this does not show.**
+
+- That the October pattern is gone. It did not come back: depth was never a
+  second late for two minutes in a row while data kept arriving. Three
+  evenings are too few to say more.
+- That the other thresholds hold. The episode is an outage, so only N2 has
+  met a live episode. Those for loss, a queue, the host and the exchange
+  (N1, N3, N4, H1 to H3, X) still rest on the test link and the model.
+
+**Also seen.**
+
+- 12-28: 91 s without depth, but no episode, because both minutes it touches
+  have some depth records on time; and two single stalled minutes, which get
+  no class.
+- 12-30: an unrelated job on the capture host set the system clock, and 44
+  minutes ran under the wrong time. The session does not count. The rule
+  answered *undetermined* ("no evidence"), because ticks stamped by the
+  wrong clock fall outside the window. Neither `capture-report` nor the
+  journal notices a clock that steps back.
+
+**Follow-up:** #247, the uplink requirement for #106 and the recovery from a
+loss of the uplink.
