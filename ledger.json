@@ -2653,8 +2653,8 @@
    "dispatched": true,
    "parked": null,
    "pr": 240,
-   "note": "sessions 12-28 and 12-29 count (2 of 5); 12-30 does not count (host clock set by another job) but has a classified episode: network, local uplink or operator (comment 8164875669); exit A per ADR-069 awaits the owner",
-   "updated_at": "2026-12-30T21:24:21+00:00",
+   "note": "sessions ended 2026-12-30 by exit A (owner): episode 12-30 19:58 UTC = network, local uplink or operator; 12-28 and 12-29 count, 12-30 does not (host clock set by another job). Timer disabled, 01-04/01-05 cancelled. Results: comment 8164875669. Open, on the owner's word: PR 3 (ADR-069 outcome) and the follow-up issue on the uplink for #106",
+   "updated_at": "2026-12-30T21:32:56+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T21:06:14+00:00",
-   "issue": 224,
-   "from": "claimed",
-   "to": "implementing",
-   "by": "3f6cb79d",
-   "note": "PR 3 of 3 (hot's failed lines + lost-line record); PR1 #231, PR2 #232 merged"
-  },
   {
    "at": "2026-11-16T22:07:32+00:00",
    "issue": 224,
@@ -3140,6 +3132,14 @@
    "to": "accepting",
    "by": "87291767",
    "note": "sessions 12-28 and 12-29 count (2 of 5); 12-30 does not count (host clock set by another job) but has a classified episode: network, local uplink or operator (comment 8164875669); exit A per ADR-069 awaits the owner"
+  },
+  {
+   "at": "2026-12-30T21:32:56+00:00",
+   "issue": 236,
+   "from": "accepting",
+   "to": "accepting",
+   "by": "87291767",
+   "note": "sessions ended 2026-12-30 by exit A (owner): episode 12-30 19:58 UTC = network, local uplink or operator; 12-28 and 12-29 count, 12-30 does not (host clock set by another job). Timer disabled, 01-04/01-05 cancelled. Results: comment 8164875669. Open, on the owner's word: PR 3 (ADR-069 outcome) and the follow-up issue on the uplink for #106"
   }
  ],
  "open": [
@@ -3167,7 +3167,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-30T21:24:21+00:00",
+ "updated_at": "2026-12-30T21:32:56+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
