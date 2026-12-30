@@ -2646,15 +2646,15 @@
    "epic": null,
    "order": 103,
    "state": "accepting",
-   "owner": "5e9a004f",
+   "owner": "87291767",
    "user": "ylohnitram",
    "machine": "df82df",
    "session": true,
    "dispatched": true,
    "parked": null,
    "pr": 240,
-   "note": "evening captures armed (timer mie236-session, 2026-12-28, 29, 30, 2027-01-04, 05; setup in ~/mie-soak/issue-236/RUN.txt); after each one the session evaluates out/<day>-lag.tsv; then PR 3 closes the issue",
-   "updated_at": "2026-12-24T01:41:28+00:00",
+   "note": "taken over from 5e9a004f",
+   "updated_at": "2026-12-30T21:22:26+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2741,14 +2741,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-16T21:03:51+00:00",
-   "issue": 224,
-   "from": "pr-review",
-   "to": "ready",
-   "by": "2a350f3b",
-   "note": "PR 2 merged (#232, e79f5e1); PR 3 next (hot's failed lines, lost-line record, ADR-066 accepted)"
-  },
   {
    "at": "2026-11-16T21:05:02+00:00",
    "issue": 224,
@@ -3140,6 +3132,14 @@
    "to": "done",
    "by": "sync",
    "note": "closed on GitHub"
+  },
+  {
+   "at": "2026-12-30T21:22:26+00:00",
+   "issue": 236,
+   "from": "accepting",
+   "to": "accepting",
+   "by": "87291767",
+   "note": "taken over from 5e9a004f"
   }
  ],
  "open": [
@@ -3167,7 +3167,7 @@
   171,
   236
  ],
- "updated_at": "2026-12-24T09:30:34+00:00",
+ "updated_at": "2026-12-30T21:22:26+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3178,7 +3178,7 @@
  },
  "shared": true,
  "visibility": {
-  "at": 1798104634,
+  "at": 1798665746,
   "private": false
  },
  "profiles": {
@@ -3190,5 +3190,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-24T09:30:31+00:00"
+ "synced_at": "2026-12-30T21:22:22+00:00"
 }
