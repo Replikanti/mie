@@ -17,6 +17,13 @@ is marked **Breaking:** under `Changed`. Releases are cut as described in
 | [3](docs/changelog/unreleased/03-added.md) | Added, from *Candidate trigger rules* to *7-day composite profile* |
 | [4](docs/changelog/unreleased/04-changed-fixed-security.md) | Changed, Fixed, Security |
 
+### Changed
+
+- **ADR-069 accepted: the outcome of the stall measurement (#236).** The
+  October stalls did not recur in three US sessions. The one classified
+  episode is an outage of the mobile uplink; ADR-069 and an ADR-032 addendum
+  record it, and no value changes. The uplink question moves to #247.
+
 ## [0.1.0] - 2026-10-09
 
 ### Added
