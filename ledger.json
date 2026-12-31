@@ -2645,16 +2645,16 @@
    "title": "Capture-path delivery stalls: tens of seconds of receive lag and book desyncs in US sessions",
    "epic": null,
    "order": 103,
-   "state": "pr-review",
-   "owner": "87291767",
-   "user": "ylohnitram",
-   "machine": "df82df",
-   "session": true,
-   "dispatched": true,
+   "state": "done",
+   "owner": null,
+   "user": null,
+   "machine": null,
+   "session": null,
+   "dispatched": null,
    "parked": null,
    "pr": 248,
-   "note": "closing: PR 3 (ADR-069 outcome, ADR-032 addendum) and the follow-up issue on the uplink for #106; sessions ended 2026-12-30 by exit A, results in comment 8164875669",
-   "updated_at": "2026-12-30T22:21:10+00:00",
+   "note": "PR #248 merged (87afc6d), issue closed; follow-up #247; lint fix #249 merged on the way",
+   "updated_at": "2026-12-31T02:34:25+00:00",
    "priority": "P2",
    "size": "medium",
    "deps": [],
@@ -2765,14 +2765,6 @@
   }
  ],
  "log": [
-  {
-   "at": "2026-11-17T00:27:52+00:00",
-   "issue": 227,
-   "from": "ready",
-   "to": "claimed",
-   "by": "01ae4276",
-   "note": ""
-  },
   {
    "at": "2026-11-17T00:43:03+00:00",
    "issue": 227,
@@ -3164,6 +3156,14 @@
    "to": "ready",
    "by": "sync",
    "note": "added"
+  },
+  {
+   "at": "2026-12-31T02:34:25+00:00",
+   "issue": 236,
+   "from": "pr-review",
+   "to": "done",
+   "by": "87291767",
+   "note": "PR #248 merged (87afc6d), issue closed; follow-up #247; lint fix #249 merged on the way"
   }
  ],
  "open": [
@@ -3189,10 +3189,9 @@
   106,
   161,
   171,
-  236,
   247
  ],
- "updated_at": "2026-12-30T22:22:41+00:00",
+ "updated_at": "2026-12-31T02:34:28+00:00",
  "xopen": [],
  "wip_auto": true,
  "pushers": {
@@ -3215,5 +3214,5 @@
   }
  },
  "schema": 2,
- "synced_at": "2026-12-30T22:22:34+00:00"
+ "synced_at": "2026-12-31T02:34:25+00:00"
 }
