@@ -998,7 +998,7 @@ fn reconcile(run: &Run) -> Vec<String> {
 /// share, the share ratio triggers / baseline, and per family its n and the
 /// share of that family's own total (`-` without samples).
 fn print_time_table(labels: &[String], baseline: &[u64], families: &[Vec<u64>]) {
-    let share = |n: u64, total: u64| (total > 0).then(|| n as f64 / total as f64);
+    let share = |n: u64, total: u64| (total > 0).then_some(n as f64 / total as f64);
     let percent =
         |share: Option<f64>| share.map_or("-".to_owned(), |s| format!("{:.2}%", 100.0 * s));
     let triggers: Vec<u64> = (0..labels.len())

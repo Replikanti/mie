@@ -1232,7 +1232,7 @@ fn fixed(value: Option<f64>) -> String {
 }
 
 fn share(count: i64, n: i64) -> String {
-    fixed((n > 0).then(|| count as f64 / n as f64))
+    fixed((n > 0).then_some(count as f64 / n as f64))
 }
 
 /// The table row of one cell.
@@ -1240,7 +1240,7 @@ fn row(result: &CellResult) -> String {
     let p = &result.point;
     let n = p.n();
     let t = (n > 0).then(|| (p.hypothesis - p.counter) as f64 / n as f64);
-    let tb = (n > 0).then(|| p.baseline_sum / n as f64);
+    let tb = (n > 0).then_some(p.baseline_sum / n as f64);
     let interval = if result.primary.low.is_nan() {
         "–".to_owned()
     } else {

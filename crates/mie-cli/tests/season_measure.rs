@@ -652,7 +652,7 @@ impl Year {
                 let (rv, minutes) = daily[start..end].iter().fold((0.0, 0), |(rv, minutes), d| {
                     (rv + d.rv, minutes + d.minutes)
                 });
-                (minutes > 0 && rv > 0.0).then(|| rv / minutes as f64)
+                (minutes > 0 && rv > 0.0).then_some(rv / minutes as f64)
             })
             .collect()
     }
@@ -947,7 +947,7 @@ fn correlation(pairs: &[(f64, f64)]) -> Option<f64> {
 /// `x` is flat (`FLAT_VARIANCE`).
 fn slope(pairs: &[(f64, f64)]) -> Option<f64> {
     let (sxx, sxy, _) = moments(pairs)?;
-    (!flat(sxx, pairs.len(), pairs.iter().map(|p| p.0))).then(|| sxy / sxx)
+    (!flat(sxx, pairs.len(), pairs.iter().map(|p| p.0))).then_some(sxy / sxx)
 }
 
 /// The centred sums of squares and products of at least two pairs, taken
@@ -1133,7 +1133,7 @@ fn mechanism(profile: &[f64; WEEK_HOURS], first: i64, minutes: usize) -> Mechani
                     None => {
                         samples += 1;
                         sum += x;
-                        (samples == ATR_LENGTH).then(|| sum / ATR_LENGTH as f64)
+                        (samples == ATR_LENGTH).then_some(sum / ATR_LENGTH as f64)
                     }
                 };
             }
@@ -1352,7 +1352,7 @@ fn report_shares(year: &Year, levels: &[Option<f64>]) {
         option_text(fine.zip(coarse).map(|(f, c)| f - c)),
         option_text(
             fine.zip(coarse)
-                .and_then(|(f, c)| (f > 0.0).then(|| (f - c) / f))
+                .and_then(|(f, c)| (f > 0.0).then_some((f - c) / f))
         )
     );
 }

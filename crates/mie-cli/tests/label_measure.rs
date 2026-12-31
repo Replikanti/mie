@@ -1968,7 +1968,7 @@ fn slope(pairs: &[(f64, f64)]) -> Option<f64> {
     let mean_y = pairs.iter().map(|p| p.1).sum::<f64>() / n;
     let sxx: f64 = pairs.iter().map(|p| (p.0 - mean_x).powi(2)).sum();
     let sxy: f64 = pairs.iter().map(|p| (p.0 - mean_x) * (p.1 - mean_y)).sum();
-    (sxx > 0.0).then(|| sxy / sxx)
+    (sxx > 0.0).then_some(sxy / sxx)
 }
 
 /// An AR(1) fit x_(t+1) = c + φ x_t + e of a daily series over the pairs of
