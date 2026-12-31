@@ -315,7 +315,7 @@ fn t2_values(days: &[(usize, f64, i64)], weights: &[Vec<u32>]) -> Vec<Option<f64
                     n += i64::from(k) * count;
                 }
             }
-            (n > 0).then_some(sum / n as f64)
+            (n > 0).then(|| sum / n as f64)
         })
         .collect()
 }
@@ -397,7 +397,7 @@ impl NullFrame {
         }
         counts
             .into_iter()
-            .map(|(diff, n)| (n > 0).then_some(diff as f64 / n as f64))
+            .map(|(diff, n)| (n > 0).then(|| diff as f64 / n as f64))
             .collect()
     }
 
@@ -482,7 +482,7 @@ impl RotationTable {
     /// The observed E (every block at the identity).
     fn observed(&self) -> Option<f64> {
         let (sum, n) = self.at(&vec![0; self.blocks.len()]);
-        (n > 0).then_some(sum / n as f64)
+        (n > 0).then(|| sum / n as f64)
     }
 }
 
@@ -781,7 +781,7 @@ fn measure_contexts(measured: &Measured, run: &RunSettings) -> Vec<ContextResult
             episodes: episodes_ran,
             units,
             t: (n > 0).then(|| (point.hypothesis - point.counter) as f64 / n as f64),
-            t_b: (n > 0).then_some(point.baseline_sum / n as f64),
+            t_b: (n > 0).then(|| point.baseline_sum / n as f64),
             effect,
             s,
             p: [None, None],

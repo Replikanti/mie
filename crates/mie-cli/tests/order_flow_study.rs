@@ -50,6 +50,11 @@
 //! ```
 
 mod common;
+// ADR-064 D6 freezes the decision region of `replication.rs` byte for byte
+// under a pinned SHA-256. Clippy of Rust 1.101 flags four lazy `f64`
+// divisions in that region; the frozen text stays as it is, so the lint is
+// off for the module instead.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 #[path = "order_flow_study/replication.rs"]
 mod replication;
 
