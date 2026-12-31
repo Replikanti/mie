@@ -148,7 +148,7 @@ fn encode_level(level: &Level, f: &mut Fingerprinter) {
 /// `numerator / denominator` of two quantities in `f64`; `None` for a zero
 /// denominator.
 fn ratio(numerator: i128, denominator: i128) -> Option<f64> {
-    (denominator != 0).then(|| numerator as f64 / denominator as f64)
+    (denominator != 0).then_some(numerator as f64 / denominator as f64)
 }
 
 /// The mid and the trusted window of a two-sided, uncrossed book: what bands

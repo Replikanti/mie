@@ -1673,7 +1673,7 @@ fn summary_lines(records: &[MRecord], n_min: u64) -> Vec<String> {
         group.down_x.sort_by(f64::total_cmp);
         let race = |name: &str| group.races.get(name).copied().unwrap_or(0);
         let ran = race("upper") + race("lower") + race("neither");
-        let share = |n: u64| cell((ran > 0).then(|| n as f64 / ran as f64));
+        let share = |n: u64| cell((ran > 0).then_some(n as f64 / ran as f64));
         let mut cells = vec![
             key.6.clone(),
             key.0.to_string(),
